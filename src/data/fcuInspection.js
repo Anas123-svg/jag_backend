@@ -1,3 +1,4 @@
+import {isDisplayableImage} from '../utils/mediaUrls.js';
 // Digitized from the supplied FCU_Inspection.docx (all 13 sections).
 export const FCU_LAYOUT = "fcu-inspection-gosh-v1";
 export const FCU_KIND = "FCU_INSPECTION";
@@ -948,7 +949,7 @@ export const fcuTemplate = {
  reportConfig:{layout:FCU_LAYOUT,title:'Fan Coil Unit Inspection & Maintenance Record',subtitle:'Great Ormond Street Hospital (GOSH) | Planned preventative maintenance',footerText:'JAG',showMethod:false,showRatingBands:false,showSummary:false,showActionTracker:false,showDeclaration:false,showAppendix:false},
 };
 export const fcuCheckCount = sections => sections.flatMap(s=>s.blocks||[]).filter(b=>b.fcuCheck).length;
-export const fcuSignature = v => typeof v==='string' && /^data:image\/(jpeg|png|webp|gif);base64,[a-z0-9+/=]+$/i.test(v);
+export const fcuSignature = v => isDisplayableImage(v);
 // Optional comments, consumables and remedials do not prevent checklist progress.
 export function fcuProgress(sections,answers={}) {
  const fields=sections.flatMap(s=>s.blocks||[]).filter(b=>!b.sectionComment && (!b.rowLabel || b.id.startsWith('fcu-readings-')) && b.id!=='fcu-comments');

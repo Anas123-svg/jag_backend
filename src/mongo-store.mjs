@@ -1,4 +1,6 @@
 import {MongoClient, BSON} from 'mongodb';
+import {mongoSettings} from './config.mjs';
+import {connectWithDnsFallback} from './mongo-dns.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {makeLocalSeed,migrateWorkspace} from './api/workspaceService.js';
 
@@ -13,11 +15,11 @@ function doc(row,position){
  if(BSON.calculateObjectSize(d)>15*1024*1024)throw Object.assign(Error('A record exceeds the 15 MiB evidence limit. Reduce photo sizes or the number of photos and retry.'),{httpStatus:413});
  return d;
 }
-export async function connectMongo({uri,dbName}){
- if(!uri||!dbName)throw Error('Set MONGODB_URI and MONGODB_DB.');
- const client=new MongoClient(uri,{serverSelectionTimeoutMS:8000,appName:'jag-backend',maxPoolSize:30,minPoolSize:0,maxIdleTimeMS:60000});
+export async function connectMongo({uri,dbName,env=process.env,logger=console}={}){
+ const settings=mongoSettings({...env,...(uri?{MONGODB_URI:uri}:{}),...(dbName?{MONGODB_DB:dbName}:{})});
+ const client=await connectWithDnsFallback({settings,env,logger,createClient:(uri,options)=>new MongoClient(uri,options)});
  try{
-  await client.connect();const db=client.db(dbName);const hello=await db.admin().command({hello:1});
+  const db=client.db(settings.dbName);const hello=await db.admin().command({hello:1});
   if(!hello.setName&&hello.msg!=='isdbgrid')throw Error('MongoDB transactions require a replica set or Atlas. Use the supplied compose.yaml.');
   for(const name of [META,...collections])try{await db.createCollection(name);}catch(e){if(e.code!==48)throw e;}
   // These indexes match the scoped queries and stable register order. Creation is idempotent.
@@ -95,7 +97,7 @@ export async function connectMongo({uri,dbName}){
     // a new snapshot, and domain-level version checks reject stale inspection edits.
     await meta.updateOne({_id:KEY},{$inc:{revision:1},$set:{value:split(next)}},{session});await persist(session,state,next,scope,positions,appendAt);return result;
    }),
-   ping:()=>db.command({ping:1}),close:()=>client.close()
+   ping:()=>db.command({ping:1},{timeoutMS:3000}),close:()=>client.close()
   };
  }catch(e){await client.close();throw e;}
 }

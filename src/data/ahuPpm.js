@@ -1,3 +1,4 @@
+import {isDisplayableImage} from '../utils/mediaUrls.js';
 // Transcribed from scan0003.pdf (odd pages) and scan0004.pdf (even pages,
 // reverse order). Page 34 was not supplied. Do not invent its questions.
 export const AHU_PPM_LAYOUT = 'ahu-ppm-htm03-01-v1';
@@ -57,7 +58,7 @@ export function ahuAnswerChange(answers,key,value) {
  return next;
 }
 export const isAhuPpm = config => config?.layout === AHU_PPM_LAYOUT;
-export const isAhuImage = v => typeof v==='string' && /^data:image\/(jpeg|png|webp|gif);base64,[a-z0-9+/=]+$/i.test(v);
+export const isAhuImage = v => isDisplayableImage(v);
 export function ahuProgress(sections,answers={}) {
  const fields=(sections||[]).flatMap(s=>s.blocks||[]).filter(b=>!b.sectionComment);
  const filled=b=>b.type==='photo'?(Array.isArray(answers[b.id])&&answers[b.id].some(isAhuImage)):b.type==='signature'?isAhuImage(answers[b.id]):String(answers[b.id]??'').trim()!=='';

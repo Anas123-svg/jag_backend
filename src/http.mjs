@@ -3,6 +3,7 @@ import {gzip} from 'node:zlib';
 import {promisify} from 'node:util';
 const compress=promisify(gzip);
 import {timingSafeEqual,createHash} from 'node:crypto';
+import {validateMediaWrite} from './cloudinary.mjs';
 import {createWorkspaceService} from './api/workspaceService.js';
 
 const MAX_BODY=24*1024*1024;
@@ -62,7 +63,7 @@ async function body(req){
  let total=0;const parts=[];for await(const chunk of req){total+=chunk.length;if(total>MAX_BODY)throw fault('Request exceeds 24 MiB.',413);parts.push(chunk);}
  try{return JSON.parse(Buffer.concat(parts).toString('utf8'),(k,v)=>{if(['__proto__','prototype','constructor'].includes(k))throw Error('Disallowed key');return v;});}catch{throw fault('Invalid JSON payload.');}
 }
-export function createJagServer({store,username,password,auth,logger=console}){
+export function createJagServer({store,username,password,auth,logger=console,origins=['*']}){
  if(Boolean(username)!==Boolean(password))throw Error('Set both JAG_HTTP_USER and JAG_HTTP_PASSWORD.');
  const expected=username?`Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`:null;
  const service=createWorkspaceService(store);const legacyOperations={...service.workspaceAPI,localCorrectiveActions:service.localCorrectiveActions,localProfile:service.localProfile,exportLocalData:service.exportLocalData,updateLocalSettings:service.updateLocalSettings};
@@ -70,10 +71,11 @@ export function createJagServer({store,username,password,auth,logger=console}){
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Frame-Options','SAMEORIGIN');
   try{
    const url=new URL(req.url,'http://localhost');const path=url.pathname;const isApi=path==='/api'||path.startsWith('/api/');const origin=req.headers.origin;
-   // All origins are allowed. Reflect the origin because the frontend uses credentials: 'include'.
-   if(isApi){res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Origin',origin||'*');if(origin)res.setHeader('Access-Control-Allow-Credentials','true');res.setHeader('Access-Control-Expose-Headers','WWW-Authenticate');}
+   // Development supports all origins. Production defaults to the deployed frontend. Bearer auth needs no cookies.
+   if(isApi){res.setHeader('Vary','Origin');if(origin&&!origins.includes('*')&&!origins.includes(origin))return json(res,403,{error:'Origin not allowed.'});res.setHeader('Access-Control-Allow-Origin',origins.includes('*')?'*':origin||origins[0]);res.setHeader('Access-Control-Expose-Headers','WWW-Authenticate');}
    if(isApi&&req.method==='OPTIONS'){res.setHeader('Access-Control-Allow-Methods','POST, GET, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization');res.setHeader('Access-Control-Max-Age','600');res.writeHead(204);return res.end();}
    if(!auth&&expected&&!equal(req.headers.authorization||'',expected)){res.setHeader('WWW-Authenticate','Basic realm="JAG workspace", charset="UTF-8"');return json(res,401,{error:'JAG workspace authentication required.'});}
+   if(path==='/api/live'&&req.method==='GET')return json(res,200,{ok:true});
    if(path==='/api/health'&&req.method==='GET'){try{await store.ping();return json(res,200,{ok:true,database:'mongodb'});}catch{return json(res,503,{ok:false,error:'MongoDB unavailable.'});}}
    let actor=null;
    if(auth&&path.startsWith('/api/')&&path!='/api/health'){
@@ -89,7 +91,8 @@ export function createJagServer({store,username,password,auth,logger=console}){
    if(match){const name=match[1];if(!Object.hasOwn(rules,name)||!Object.hasOwn(operations,name))return json(res,404,{error:'Unknown operation.'});if(req.method!=='POST'){res.setHeader('Allow','POST');return json(res,405,{error:'Use POST.'});}
     if(actor){const adminOnly=['inviteClientTeammate','resendInvitation','updateClientTeammate','deleteClientTeammate','updateTemplate','updateLocalSettings','exportLocalData'];const managerOnly=['createBuilding','updateBuilding','setBuildingArchived','saveAsset','createProject','updateProject','scheduleCreate','scheduleUpdate','scheduleDelete','deleteInspection'];const inspectionWrites=['createInspection','updateInspection','startScheduledInspection'];if((adminOnly.includes(name)&&actor.role!=='admin')||(managerOnly.includes(name)&&!['admin','manager'].includes(actor.role))||(inspectionWrites.includes(name)&&!['admin','manager','inspector'].includes(actor.role)))throw fault('You do not have permission for this action.',403);}
     const payload=await body(req);const args=payload?.args;checkArgs(name,args);
-    try{return json(res,200,await operations[name](...sanitize(name,args)));}catch(e){if(e.httpStatus)throw e;if(/changed\. Reopen|changed\. Reopen before/i.test(e.message))throw fault(e.message,409);if(e.name?.startsWith('Mongo')||e.name==='BSONError'){logger.error('Database operation failed:',e.name,e.code||'');throw fault('Database operation failed. No save was confirmed.',503);}if(e instanceof TypeError||e instanceof RangeError){throw fault('Invalid record data.');}throw fault(e.message||'Operation failed.');}
+    const clean=sanitize(name,args);if(fields[name])validateMediaWrite(name,clean);
+    try{return json(res,200,await operations[name](...clean));}catch(e){if(e.httpStatus)throw e;if(/changed\. Reopen|changed\. Reopen before/i.test(e.message))throw fault(e.message,409);if(e.name?.startsWith('Mongo')||e.name==='BSONError'){logger.error('Database operation failed:',e.name,e.code||'');throw fault('Database operation failed. No save was confirmed.',503);}if(e instanceof TypeError||e instanceof RangeError){throw fault('Invalid record data.');}throw fault(e.message||'Operation failed.');}
    }
    return json(res,404,{error:isApi?'API route not found.':'API-only server. Use the separate JAG frontend.'});
   }catch(e){if(!res.headersSent)return json(res,e.httpStatus||500,{error:e.httpStatus?e.message:'Unexpected server error.'});res.end();}

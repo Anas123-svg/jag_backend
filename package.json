@@ -10,8 +10,11 @@
     "dev": "node --env-file-if-exists=.env --watch src/index.mjs",
     "start": "node --env-file-if-exists=.env src/index.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:mongo": "node --env-file-if-exists=.env --test tests/mongo.integration.mjs",
-    "import:browser": "node --env-file-if-exists=.env src/import.mjs"
+    "test:mongo": "npm run check:mongo",
+    "import:browser": "node --env-file-if-exists=.env src/import.mjs",
+    "check:mongo": "node --env-file-if-exists=.env scripts/check-mongo.mjs",
+    "migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
+    "check": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "mongodb": "6.20.0",

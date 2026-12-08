@@ -1,3 +1,4 @@
+import {isDisplayableImage} from '../utils/mediaUrls.js';
 import {goshTmvSheets} from './goshTmvWorkbook.js';
 import {GOSH_ID,installGoshBuildings} from './goshBuildings.js';
 export {GOSH_ID};
@@ -29,7 +30,7 @@ export const TMV_FIELD_LABELS={8:'Hot water inlet temp',9:'Hot water outlet temp
 export function localCheckDate(date=new Date()){return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;}
 export function tmvCheckMark(value){const v=String(value??'').trim().toLowerCase();if(['✓','✔','☑','yes','☐ yes','pass','passed','true','tick'].includes(v))return '✓';if(['x','✗','✘','✕','×','no','☐ no','fail','failed','false','cross'].includes(v))return 'X';return '';}
 export function setTmvCheck(draft,index,mark,date=localCheckDate()){if(!TMV_CHECKS.includes(index)||!['✓','X',''].includes(mark))return draft;const dates={...draft.dates};if(!mark)delete dates[index];else dates[index]=dates[index]||date;return {...draft,[index]:mark,dates};}
-export function tmvPhotoList(draft){return Array.isArray(draft?.photos)?draft.photos.filter(v=>typeof v==='string'&&/^data:image\/(?:jpeg|png|webp|gif);base64,[a-z0-9+/=]+$/i.test(v)):[];}
+export function tmvPhotoList(draft){return Array.isArray(draft?.photos)?draft.photos.filter(v=>isDisplayableImage(v)):[];}
 export function tmvCells(sheet,row,values={},source=false){return source?row.cells:row.cells.map((v,c)=>{if(c<8)return v;const entry=values[row.row]||{};const val=entry[c]??'';return TMV_CHECKS.includes(c)&&val&&entry.dates?.[c]?`${val} · ${entry.dates[c]}`:val;});}
 export function tmvEntryStarted(entry={}){return Array.from({length:13},(_,i)=>i+8).some(c=>String(entry[c]??'').trim()!=='')||tmvPhotoList(entry).length>0;}
 export function tmvStarted(sheet,values={}){return sheet.rows.filter(r=>tmvEntryStarted(values[r.row])).length;}
