@@ -1,0 +1,20 @@
+{
+  "name": "jag-mongodb-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch src/index.mjs",
+    "start": "node --env-file-if-exists=.env src/index.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:mongo": "node --env-file-if-exists=.env --test tests/mongo.integration.mjs",
+    "import:browser": "node --env-file-if-exists=.env src/import.mjs"
+  },
+  "dependencies": {
+    "mongodb": "6.20.0",
+    "nodemailer": "^7.0.11"
+  }
+}

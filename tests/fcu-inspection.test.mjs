@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {makeLocalSeed,createWorkspaceService} from '../src/api/workspaceService.js';
+import {fcuReportHtml} from '../src/data/fcuInspection.js';
+let state=makeLocalSeed();const {workspaceAPI}=createWorkspaceService({read:async fn=>structuredClone(fn(state)),mutate:async fn=>{const draft=structuredClone(state);const result=fn(draft);state=draft;return structuredClone(result);}});
+const reportHtml=r=>fcuReportHtml(r,v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
+import {fcuTemplate,fcuCheckCount,fcuProgress,fcuGridRows} from '../src/data/fcuInspection.js';
+import {installInspectionTypes,templateFolders,templatesForInspection,INSPECTION_TYPES} from '../src/data/inspectionTypes.js';
+test('FCU includes all Word sections and is installed without changing saved templates',()=>{
+ assert.equal(fcuTemplate.sections.length,13);assert.equal(fcuCheckCount(fcuTemplate.sections),32);
+ assert.equal(fcuGridRows(fcuTemplate.sections[8]).length,9);
+ assert.equal(fcuGridRows(fcuTemplate.sections[9]).length,3);
+ assert.equal(fcuGridRows(fcuTemplate.sections[10]).length,2);
+ const seed=makeLocalSeed();seed.templates=seed.templates.filter(t=>t._id!==fcuTemplate._id);
+ const original=structuredClone(seed.templates);const historic={_id:'historic',templateSnapshot:[{id:'historic'}]};seed.inspections.push(historic);
+ installInspectionTypes(seed);installInspectionTypes(seed);
+ assert.deepEqual(seed.templates.filter(t=>t._id!==fcuTemplate._id),original);assert.equal(seed.inspections[0],historic);
+ assert.equal(seed.templates.filter(t=>t._id===fcuTemplate._id).length,1);
+ assert.deepEqual(templateFolders(seed.templates,'fcu').map(f=>f.id),[INSPECTION_TYPES.FCU]);
+ for(const b of seed.buildings)assert.equal(templatesForInspection(seed.templates,b.projectId,b._id,INSPECTION_TYPES.FCU).preferred,fcuTemplate._id);
+});
+test('FCU creation, save, reopen, snapshot, progress and print report',async()=>{
+ const b=makeLocalSeed().buildings[0];
+ const created=(await workspaceAPI.createInspection('jag',{projectId:b.projectId,buildingId:b._id,templateId:fcuTemplate._id,inspectionKind:INSPECTION_TYPES.FCU})).data;
+ assert.equal(created.answers['fcu-building'],b.name);assert.equal(created.templateSnapshot.length,13);
+ const signature='data:image/png;base64,AAAA';
+ const answers={...created.answers,'fcu-general-1':'U','fcu-general-2':'N/A','fcu-readings-1-1':'20','fcu-readings-1-2':'21','fcu-date':'2026-12-08','fcu-defects-1-1':'<unsafe>','fcu-defects-1-2':'P1','fcu-defects-1-3':'JOB-100','fcu-status':'Partially completed','fcu-signature':signature};
+ const saved=(await workspaceAPI.updateInspection('jag',created._id,{expectedVersion:created.version,answers,status:'completed',inspectionDate:'2026-12-08T12:00:00'})).data;
+ const reopened=(await workspaceAPI.getInspection('jag',created._id)).data;
+ assert.deepEqual(reopened.answers,answers);assert.equal(saved.score,null);assert.equal(reopened.status,'completed');
+ assert.equal(fcuProgress(reopened.templateSnapshot,answers).completed,8);
+ const html=reportHtml(reopened);for(const value of ['Fan Coil Unit Inspection','Operational readings','JOB-100','P1','Partially completed','&lt;unsafe&gt;',signature])assert.ok(html.includes(value),value);
+ assert.ok(!html.includes('<unsafe>'));assert.ok(!html.includes('Corrective action tracker'));
+ assert.deepEqual(reopened.templateSnapshot,created.templateSnapshot);
+ await assert.rejects(workspaceAPI.createInspection('jag',{projectId:b.projectId,buildingId:b._id,templateId:fcuTemplate._id,inspectionKind:INSPECTION_TYPES.TMV}));
+});

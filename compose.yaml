@@ -1,0 +1,17 @@
+# Local development only. MongoDB is bound to loopback and has no authentication.
+# Use an authenticated Atlas/replica-set deployment for shared production use.
+services:
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - jag_mongo_data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'try { if (!rs.status().ok) quit(1); } catch (e) { rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"localhost:27017\"}]}); quit(1); } if (!db.hello().isWritablePrimary) quit(1);' "]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+volumes:
+  jag_mongo_data:
