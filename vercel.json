@@ -2,9 +2,30 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "npm ci",
-  "functions": { "api/jag.js": { "maxDuration": 60 } },
+  "functions": {
+    "api/jag.js": {
+      "maxDuration": 60
+    }
+  },
   "rewrites": [
-    { "source": "/", "destination": "/api/jag" },
-    { "source": "/api/:path*", "destination": "/api/jag?__jag_route=:path*" }
+    {
+      "source": "/",
+      "destination": "/api/jag"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "/api/jag?__jag_route=:path*"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/:path*",
+      "headers": [
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        }
+      ]
+    }
   ]
 }

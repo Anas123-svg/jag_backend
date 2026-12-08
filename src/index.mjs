@@ -11,11 +11,11 @@ async function shutdown(){
  try{if(server?.listening)await new Promise(resolve=>server.close(resolve));await store?.close();clearTimeout(timer);process.exitCode=0;}catch{process.exitCode=1;}
 }
 try{
- const {host,port,production,loginUrl,origins}=serverSettings();
+ const {host,port,production,loginUrl}=serverSettings();
  store=await connectMongo();
  const auth=createAuth({store,sendInvite:createInviteMailer(),loginUrl,production});
  await store.initialize();await auth.bootstrap({email:process.env.JAG_ADMIN_EMAIL,password:process.env.JAG_ADMIN_PASSWORD,name:process.env.JAG_ADMIN_NAME||'JAG Administrator'});
- server=createJagServer({store,auth,origins});
+ server=createJagServer({store,auth});
  server.requestTimeout=180000;server.headersTimeout=30000;server.keepAliveTimeout=5000;
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,()=>{server.removeListener('error',reject);resolve();});});
  console.log(`JAG standalone API listening on ${host}:${port} (${production?'production':'development'})`);

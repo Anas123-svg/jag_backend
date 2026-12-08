@@ -23,9 +23,9 @@ export function configureDns(env=process.env){
 export function serverSettings(env=process.env){
  const production=env.NODE_ENV==='production';const host=env.HOST||(production?'0.0.0.0':'127.0.0.1');
  const loginUrl=env.JAG_FRONTEND_URL||(production?'':'http://localhost:3017');
- let url;try{url=new URL(loginUrl);}catch{throw Error('Set JAG_FRONTEND_URL to the deployed frontend URL.');}
- if(!['http:','https:'].includes(url.protocol)||(production&&url.protocol!=='https:')||url.username||url.password)throw Error('JAG_FRONTEND_URL must be a valid HTTP(S) URL (HTTPS in production).');
- const origins=(env.JAG_CORS_ORIGINS??(production?url.origin:'*')).split(',').map(s=>s.trim()).filter(Boolean);
- if(!origins.length||origins.some(s=>s!=='*'&&(!/^https?:\/\//.test(s)||(()=>{try{return new URL(s).origin!==s;}catch{return true;}})())))throw Error('JAG_CORS_ORIGINS must contain exact origins or *.');
- return {host,port:numberSetting(env,'PORT',4000,1,65535),production,loginUrl,origins};
+ // A missing production frontend URL must not prevent API login or health checks.
+ // Invitation creation explicitly requires it instead.
+ if(loginUrl){let url;try{url=new URL(loginUrl);}catch{throw Error('Set JAG_FRONTEND_URL to the deployed frontend URL.');}
+ if(!['http:','https:'].includes(url.protocol)||(production&&url.protocol!=='https:')||url.username||url.password)throw Error('JAG_FRONTEND_URL must be a valid HTTP(S) URL (HTTPS in production).');}
+ return {host,port:numberSetting(env,'PORT',4000,1,65535),production,loginUrl,origins:['*']};
 }

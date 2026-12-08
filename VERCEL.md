@@ -7,7 +7,7 @@ Deploy this backend as its own Vercel project. The root directory must contain `
 Copy existing values from the local backend environment via the dashboard (do not commit `.env`).
 
 - `MONGODB_URI`: existing Atlas connection string, not localhost. `MONGODB_DB`: existing database name (default `jag`).
-- `JAG_FRONTEND_URL`: actual deployed frontend HTTPS URL. `JAG_CORS_ORIGINS`: exact allowed origin(s), comma-separated, no trailing slashes, or `*` if deliberately required.
+- `JAG_FRONTEND_URL`: actual deployed frontend HTTPS URL. All origins are permitted; old CORS variables are ignored.
 - `JAG_ADMIN_EMAIL`, `JAG_ADMIN_PASSWORD`, `JAG_ADMIN_NAME`: first bootstrap only; use a unique strong password of at least 12 characters. Existing accounts are not reset.
 - Copy existing `SMTP_*` values for invitations.
 - Do not copy local DNS overrides to Vercel unless needed. Vercel defaults to one attempt, 8-second selection/connect timeouts, and a maximum pool of five connections per instance. The normal DNS fallback remains available; use a standard Atlas URI if SRV fails. Do not disable certificate verification.
@@ -22,3 +22,6 @@ Copy existing values from the local backend environment via the dashboard (do no
 5. Set frontend `NEXT_PUBLIC_JAG_API_URL=https://your-backend.vercel.app/api` and redeploy frontend if needed.
 
 Atlas must permit connections from Vercel's outbound network. Default Vercel egress may change; use controlled static egress/IP allowlisting for production if available. Broad IP access is not recommended for sensitive data. Vercel defaults to 4.5 MB request/response payload limits; Cloudinary uploads bypass this but large legacy records or exports can still exceed it. The function is configured for 60 seconds, subject to hosting plan limits. Pool and initialization promise are reused within a warm instance, not globally. Existing in-memory login throttles are per instance; deploy a shared rate limiter or platform WAF before sensitive production use. SMTP delivery and live deployment require verification. Unsigned Cloudinary presets/public image URLs are not suitable for confidential photographs or signatures without additional safeguards.
+
+## Browser connectivity
+Use the public production backend domain, not a protected preview deployment. Disable Vercel Deployment Protection for the API deployment (or exempt the production API domain); a preflight-only exception does not unblock actual login requests. JAG bearer authentication remains enabled. Set the frontend build variable NEXT_PUBLIC_JAG_API_URL=https://your-backend.vercel.app/api and redeploy the frontend. /api/live checks routing; /api/health checks database and bootstrap. OPTIONS returns 204 even if the database is unavailable. JAG_FRONTEND_URL is needed for invitation emails, not login.

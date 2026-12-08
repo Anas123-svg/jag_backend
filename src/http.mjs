@@ -1,4 +1,5 @@
 import {createServer} from 'node:http';
+import {applyCors} from './cors.mjs';
 import {gzip} from 'node:zlib';
 import {promisify} from 'node:util';
 const compress=promisify(gzip);
@@ -68,23 +69,21 @@ async function body(req){
  if(total>MAX_BODY)throw fault('Request exceeds 24 MiB.',413);
  try{return JSON.parse(Buffer.concat(parts).toString('utf8'),(k,v)=>{if(['__proto__','prototype','constructor'].includes(k))throw Error('Disallowed key');return v;});}catch{throw fault('Invalid JSON payload.');}
 }
-export function createJagHandler({store,username,password,auth,logger=console,origins=['*']}){
+export function createJagHandler({store,username,password,auth,logger=console}){
  if(Boolean(username)!==Boolean(password))throw Error('Set both JAG_HTTP_USER and JAG_HTTP_PASSWORD.');
  const expected=username?`Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`:null;
  const service=createWorkspaceService(store);const legacyOperations={...service.workspaceAPI,localCorrectiveActions:service.localCorrectiveActions,localProfile:service.localProfile,exportLocalData:service.exportLocalData,updateLocalSettings:service.updateLocalSettings};
  return async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Frame-Options','SAMEORIGIN');
   try{
-   const url=new URL(req.url,'http://localhost');const path=url.pathname;const isApi=path==='/api'||path.startsWith('/api/');const origin=req.headers.origin;
-   // Development supports all origins. Production defaults to the deployed frontend. Bearer auth needs no cookies.
-   if(isApi){res.setHeader('Vary','Origin');if(origin&&!origins.includes('*')&&!origins.includes(origin))return json(res,403,{error:'Origin not allowed.'});res.setHeader('Access-Control-Allow-Origin',origins.includes('*')?'*':origin||origins[0]);res.setHeader('Access-Control-Expose-Headers','WWW-Authenticate');}
-   if(isApi&&req.method==='OPTIONS'){res.setHeader('Access-Control-Allow-Methods','POST, GET, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization');res.setHeader('Access-Control-Max-Age','600');res.writeHead(204);return res.end();}
+   if(applyCors(req,res))return;
+   const url=new URL(req.url,'http://localhost');const path=url.pathname;const isApi=path==='/api'||path.startsWith('/api/');
    if(!auth&&expected&&!equal(req.headers.authorization||'',expected)){res.setHeader('WWW-Authenticate','Basic realm="JAG workspace", charset="UTF-8"');return json(res,401,{error:'JAG workspace authentication required.'});}
    if(path==='/api/live'&&req.method==='GET')return json(res,200,{ok:true});
    if(path==='/api/health'&&req.method==='GET'){try{await store.ping();return json(res,200,{ok:true,database:'mongodb'});}catch{return json(res,503,{ok:false,error:'MongoDB unavailable.'});}}
    let actor=null;
    if(auth&&path.startsWith('/api/')&&path!='/api/health'){
-    if(path==='/api/auth/login'&&req.method==='POST')return json(res,200,await auth.login(await body(req),req.socket.remoteAddress));
+    if(path==='/api/auth/login'&&req.method==='POST')return json(res,200,await auth.login(await body(req),req.socket?.remoteAddress));
     actor=await auth.authenticate(req.headers.authorization);
     if(path==='/api/auth/me'&&req.method==='GET')return json(res,200,actor.profile);
     if(path==='/api/auth/change-password'&&req.method==='POST')return json(res,200,await auth.changePassword(actor,await body(req)));
