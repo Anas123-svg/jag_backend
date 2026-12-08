@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci",
+  "functions": { "api/jag.js": { "maxDuration": 60 } },
+  "rewrites": [
+    { "source": "/", "destination": "/api/jag" },
+    { "source": "/api/:path*", "destination": "/api/jag?__jag_route=:path*" }
+  ]
+}

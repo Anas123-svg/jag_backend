@@ -17,7 +17,7 @@ const rules={
 const fault=(message,httpStatus=400)=>Object.assign(Error(message),{httpStatus});
 async function json(res,status,value){
  const data=JSON.stringify(value);const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'};
- const req=res.req;const eligible=status===200&&req.url?.startsWith('/api/v1/workspace/')&&Buffer.byteLength(data)>4096;
+ const req=res.req;const eligible=status===200&&req?.url?.startsWith('/api/v1/workspace/')&&Buffer.byteLength(data)>4096;
  if(eligible){res.setHeader('Vary',[res.getHeader('Vary'),'Accept-Encoding'].filter(Boolean).join(', '));
  const accepts=(req.headers['accept-encoding']||'').split(',').some(part=>{const [name,...params]=part.trim().split(';');return name.trim().toLowerCase()==='gzip'&&!params.some(p=>/^\s*q\s*=\s*0(?:\.0*)?\s*$/i.test(p));});
  if(accepts){try{const zipped=await compress(data,{level:3});if(zipped.length<Buffer.byteLength(data)){res.writeHead(status,{...headers,'Content-Encoding':'gzip','Content-Length':zipped.length});return res.end(zipped);}}catch{/* Uncompressed response remains valid. */}}
@@ -60,14 +60,19 @@ function sanitize(name,args){
 async function body(req){
  if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))throw fault('Content-Type must be application/json.',415);
  const size=Number(req.headers['content-length']);if(size>MAX_BODY)throw fault('Request exceeds 24 MiB.',413);
- let total=0;const parts=[];for await(const chunk of req){total+=chunk.length;if(total>MAX_BODY)throw fault('Request exceeds 24 MiB.',413);parts.push(chunk);}
+ let total=0;const parts=[];
+ // Vercel's Node helpers can expose an already parsed JSON body. Revalidate
+ // through the same JSON parser so prototype keys and size checks still apply.
+ if(req.body!==undefined){const raw=Buffer.isBuffer(req.body)?req.body:Buffer.from(typeof req.body==='string'?req.body:JSON.stringify(req.body));total=raw.length;parts.push(raw);}
+ else for await(const chunk of req){const raw=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);total+=raw.length;if(total>MAX_BODY)throw fault('Request exceeds 24 MiB.',413);parts.push(raw);}
+ if(total>MAX_BODY)throw fault('Request exceeds 24 MiB.',413);
  try{return JSON.parse(Buffer.concat(parts).toString('utf8'),(k,v)=>{if(['__proto__','prototype','constructor'].includes(k))throw Error('Disallowed key');return v;});}catch{throw fault('Invalid JSON payload.');}
 }
-export function createJagServer({store,username,password,auth,logger=console,origins=['*']}){
+export function createJagHandler({store,username,password,auth,logger=console,origins=['*']}){
  if(Boolean(username)!==Boolean(password))throw Error('Set both JAG_HTTP_USER and JAG_HTTP_PASSWORD.');
  const expected=username?`Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`:null;
  const service=createWorkspaceService(store);const legacyOperations={...service.workspaceAPI,localCorrectiveActions:service.localCorrectiveActions,localProfile:service.localProfile,exportLocalData:service.exportLocalData,updateLocalSettings:service.updateLocalSettings};
- return createServer(async(req,res)=>{
+ return async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Frame-Options','SAMEORIGIN');
   try{
    const url=new URL(req.url,'http://localhost');const path=url.pathname;const isApi=path==='/api'||path.startsWith('/api/');const origin=req.headers.origin;
@@ -96,5 +101,6 @@ export function createJagServer({store,username,password,auth,logger=console,ori
    }
    return json(res,404,{error:isApi?'API route not found.':'API-only server. Use the separate JAG frontend.'});
   }catch(e){if(!res.headersSent)return json(res,e.httpStatus||500,{error:e.httpStatus?e.message:'Unexpected server error.'});res.end();}
- });
+ };
 }
+export function createJagServer(options){return createServer(createJagHandler(options));}

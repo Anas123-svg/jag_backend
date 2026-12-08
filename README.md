@@ -84,3 +84,7 @@ Deploy alongside the matching performance frontend. Existing `MONGODB_URI`, `MON
 The existing schedule RPCs support template selection, notes, optimistic rescheduling and linked inspection completion. New schedule location/date and assignee/date indexes are initialized on startup. Existing records are preserved; no manual migration is required. The frontend sends UTC instants converted from UK-local time. The supplied archive did not contain schedule regression tests; run your original schedule suite separately. Live MongoDB index performance is not benchmarked.
 
 Appointments can now be created with only a title and date/time; project, building and template may be null. `startScheduledInspection` accepts an optional fourth argument `{projectId, buildingId}` alongside the selected template ID. Starting still requires a valid project and building, and existing schedule links cannot be silently overridden. Startup migration leaves deliberately unspecified appointment locations null. Deploy both updated servers together.
+
+## Vercel deployment
+
+See [VERCEL.md](VERCEL.md) for the serverless entry point, configuration, and verification steps.
