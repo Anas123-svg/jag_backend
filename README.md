@@ -96,3 +96,7 @@ Deploy this backend before the offline-enabled frontend. Startup creates the `of
 ## Help Desk
 
 See [HELP_DESK.md](HELP_DESK.md) for recipient configuration (`HELP_DESK_TO`), SMTP settings and `npm run check:email -- --send` to test real delivery.
+
+### Offline replay integration check
+
+`node --test tests/offline-sync-http.test.mjs` exercises HTTP request validation, an inspector's offline create/update replay, idempotency, version protection and dashboard retrieval under a separate administrator account using an in-memory store. The production MongoDB and Cloudinary configuration remains unchanged.
