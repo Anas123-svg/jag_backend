@@ -20,7 +20,7 @@ export function createVercelHandler({initialize,env=process.env,logger=console})
  let pending;
  const runtimeEnv={...env,NODE_ENV:'production',MONGODB_CONNECT_ATTEMPTS:env.MONGODB_CONNECT_ATTEMPTS||'1',MONGODB_SELECTION_TIMEOUT_MS:env.MONGODB_SELECTION_TIMEOUT_MS||'8000',MONGODB_CONNECT_TIMEOUT_MS:env.MONGODB_CONNECT_TIMEOUT_MS||'8000',MONGODB_MAX_POOL_SIZE:env.MONGODB_MAX_POOL_SIZE||'5'};
  function getHandler(settings){
-  if(!pending){pending=Promise.resolve().then(()=>initialize(runtimeEnv,settings)).then(({store,auth})=>createJagHandler({store,auth,logger})).catch(e=>{pending=undefined;throw e;});}
+  if(!pending){pending=Promise.resolve().then(()=>initialize(runtimeEnv,settings)).then(({store,auth,sendHelpDesk,helpDeskTo})=>createJagHandler({store,auth,sendHelpDesk,helpDeskTo,logger})).catch(e=>{pending=undefined;throw e;});}
   return pending;
  }
  return async function handler(req,res){

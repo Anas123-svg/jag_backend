@@ -14,7 +14,8 @@
     "import:browser": "node --env-file-if-exists=.env src/import.mjs",
     "check:mongo": "node --env-file-if-exists=.env scripts/check-mongo.mjs",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
-    "check": "node --test tests/*.test.mjs"
+    "check": "node --test tests/*.test.mjs",
+    "check:email": "node --env-file-if-exists=.env scripts/check-email.mjs"
   },
   "dependencies": {
     "mongodb": "6.20.0",

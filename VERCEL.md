@@ -9,7 +9,7 @@ Copy existing values from the local backend environment via the dashboard (do no
 - `MONGODB_URI`: existing Atlas connection string, not localhost. `MONGODB_DB`: existing database name (default `jag`).
 - `JAG_FRONTEND_URL`: actual deployed frontend HTTPS URL. All origins are permitted; old CORS variables are ignored.
 - `JAG_ADMIN_EMAIL`, `JAG_ADMIN_PASSWORD`, `JAG_ADMIN_NAME`: first bootstrap only; use a unique strong password of at least 12 characters. Existing accounts are not reset.
-- Copy existing `SMTP_*` values for invitations.
+- Copy the working `SMTP_*` values for invitations and Help Desk; set `HELP_DESK_TO` to the exact destination mailbox. Verify outbound SMTP connectivity in the deployed environment.
 - Do not copy local DNS overrides to Vercel unless needed. Vercel defaults to one attempt, 8-second selection/connect timeouts, and a maximum pool of five connections per instance. The normal DNS fallback remains available; use a standard Atlas URI if SRV fails. Do not disable certificate verification.
 - No Cloudinary keys on backend. Frontend retains `VITE_PUBLIC_CLOUDINARY_UPLOAD_PRESET` and `VITE_PUBLIC_CLOUDINARY_CLOUD_NAME`.
 

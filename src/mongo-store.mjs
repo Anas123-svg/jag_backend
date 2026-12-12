@@ -21,7 +21,7 @@ export async function connectMongo({uri,dbName,env=process.env,logger=console}={
  try{
   const db=client.db(settings.dbName);const hello=await db.admin().command({hello:1});
   if(!hello.setName&&hello.msg!=='isdbgrid')throw Error('MongoDB transactions require a replica set or Atlas. Use the supplied compose.yaml.');
-  for(const name of [META,...collections])try{await db.createCollection(name);}catch(e){if(e.code!==48)throw e;}
+  for(const name of [META,'offline_mutation_receipts',...collections])try{await db.createCollection(name);}catch(e){if(e.code!==48)throw e;}
   // These indexes match the scoped queries and stable register order. Creation is idempotent.
   await Promise.all(collections.map(name=>db.collection(name).createIndex({position:1,_id:1},{name:'register_order'})));
   await Promise.all([
@@ -32,7 +32,8 @@ export async function connectMongo({uri,dbName,env=process.env,logger=console}={
    db.collection('schedules').createIndex({'value.projectId':1,'value.buildingId':1,'value.plannedAt':1},{name:'schedule_location_date'}),
    db.collection('schedules').createIndex({'value.assignedTo':1,'value.plannedAt':1},{name:'schedule_assignee_date'})
   ]);
-  const meta=db.collection(META);
+  const meta=db.collection(META);const receipts=db.collection('offline_mutation_receipts');
+  await receipts.createIndex({createdAt:1},{expireAfterSeconds:90*24*60*60,name:'offline_receipt_expiry'});
   async function transaction(fn){return client.withSession(session=>session.withTransaction(()=>fn(session),txOptions));}
   // A scope is an internal map of collection -> query options. Missing collections
   // are never read, nor written back. Full reads remain available for backups/migrations.
@@ -89,15 +90,15 @@ export async function connectMongo({uri,dbName,env=process.env,logger=console}={
     });}catch(e){if(e.code===11000&&!backup&&attempt<2)continue;throw e;}
    }
   }
-  return {
-   initialize,
-   read:(fn,scope)=>transaction(async session=>{const {state}=await load(session,undefined,scope);return fn(state);}),
-   mutate:(fn,scope)=>transaction(async session=>{const {state,positions,appendAt}=await load(session,undefined,scope);const next=structuredClone(state);const result=fn(next);
-    // Every mutation touches the same revision document. Concurrent writes retry against
-    // a new snapshot, and domain-level version checks reject stale inspection edits.
-    await meta.updateOne({_id:KEY},{$inc:{revision:1},$set:{value:split(next)}},{session});await persist(session,state,next,scope,positions,appendAt);return result;
-   }),
-   ping:()=>db.command({ping:1},{timeoutMS:3000}),close:()=>client.close()
-  };
+  // Idempotency receipt and domain write commit in the SAME transaction. A
+  // lost HTTP response can be retried after a server restart without duplicates.
+  const read=(fn,scope)=>transaction(async session=>{const {state}=await load(session,undefined,scope);return fn(state);});
+  const mutate=(fn,scope,receipt)=>transaction(async session=>{
+   if(receipt){const prior=await receipts.findOne({_id:receipt.key},{session});if(prior){if(prior.fingerprint!==receipt.fingerprint)throw Object.assign(Error('Mutation ID was already used with different data.'),{httpStatus:409});return prior.result;}}
+   const {state,positions,appendAt}=await load(session,undefined,scope);const next=structuredClone(state);const result=fn(next);
+   await meta.updateOne({_id:KEY},{$inc:{revision:1},$set:{value:split(next)}},{session});await persist(session,state,next,scope,positions,appendAt);
+   if(receipt){const row={_id:receipt.key,fingerprint:receipt.fingerprint,result,createdAt:new Date()};if(BSON.calculateObjectSize(row)>15*1024*1024)throw Object.assign(Error('Sync confirmation exceeds the record size limit.'),{httpStatus:413});await receipts.insertOne(row,{session});}return result;
+  });
+  return {initialize,read,mutate,withMutationReceipt:receipt=>({read,mutate:(fn,scope)=>mutate(fn,scope,receipt)}),ping:()=>db.command({ping:1},{timeoutMS:3000}),close:()=>client.close()};
  }catch(e){await client.close();throw e;}
 }
