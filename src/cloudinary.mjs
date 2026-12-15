@@ -12,7 +12,9 @@ export function validateMediaWrite(operation,args){
  // historic HXC/FCU keys retain their existing validation rules.
  if(['createInspection','updateInspection'].includes(operation)){
   for(const [key,value] of Object.entries(payload.answers||{})){
-   if(!key.endsWith(':question:photos'))continue;
+   if(key==='checklist:signature'&&value!==''&&!isCloudinaryImageUrl(value))
+    throw fault('Engineer signature must be a Cloudinary image URL.',422);
+   if(key!=='inspection:photos'&&!key.endsWith(':question:photos'))continue;
    if(!Array.isArray(value)||value.length>10||value.some(url=>!isCloudinaryImageUrl(url)))
     throw fault('Question photographs must be an array of up to 10 valid Cloudinary image URLs.',422);
   }

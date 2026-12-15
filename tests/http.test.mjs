@@ -13,7 +13,8 @@ test('API serves original templates and persists FCU answers with conflict prote
  for(const id of [fcuTemplate._id,'jag-ahu-ppm','jag-ahu-checklist','gosh-tmv-1'])assert.ok(templates.some(x=>x._id===id));
  const created=(await rpc('createInspection',['jag',{projectId:project._id,buildingId:b._id,templateId:fcuTemplate._id,status:'draft',_id:'forged',version:999}])).data.data;
  assert.equal(created.version,1);assert.notEqual(created._id,'forged');assert.equal(created.answers['fcu-building'],b.name);
- const answers={...created.answers,'fcu-general-1':'U','fcu-signature':'data:image/png;base64,AAAA','fcu-defects-1-1':'Replace filter'};
+ const answers={...created.answers,'fcu-general-1':'U','fcu-signature':'https://res.cloudinary.com/jag-qa/image/upload/v1/sign.jpg','fcu-defects-1-1':'Replace filter'};
+ assert.equal((await rpc('updateInspection',['jag',created._id,{expectedVersion:1,answers:{signature:'data:image/png;base64,AAAA'}}])).status,422);
  const [a,c]=await Promise.all([rpc('updateInspection',['jag',created._id,{expectedVersion:1,answers,status:'completed',templateSnapshot:[]}]),rpc('updateInspection',['jag',created._id,{expectedVersion:1,answers,status:'completed'}])]);
  assert.deepEqual([a.status,c.status].sort(),[200,409]);const reopened=(await rpc('getInspection',['jag',created._id])).data.data;assert.equal(reopened.version,2);assert.equal(reopened.templateSnapshot.length,13);assert.deepEqual(reopened.answers,answers);assert.ok(fcuReportHtml(reopened,value=>String(value??'')).includes('Replace filter'));
  assert.equal((await rpc('updateTemplate',['jag',fcuTemplate._id,{expectedVersion:1,sections:[],reportConfig:{}}])).status,400);
@@ -41,22 +42,29 @@ test('standalone API serves no frontend and permits all origins',async t=>{
  const origin='https://jag.example.test';const {base,rpc}=await start(t);
  const root=await fetch(base.replace(/\/api$/,''));assert.equal(root.status,404);assert.match((await root.json()).error,/API-only/);
  const preflight=await fetch(`${base}/v1/workspace/projects`,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}});
- assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-origin'),origin);assert.equal(preflight.headers.get('access-control-allow-credentials'),'true');
+ assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-origin'),'*');assert.equal(preflight.headers.get('access-control-allow-credentials'),null);
  assert.equal((await rpc('projects',['jag'],{Origin:origin})).status,200);assert.equal((await rpc('projects',['jag'],{Origin:'https://other.example.test'})).status,200);
 });
 
-test('all-origin CORS works with credentials, preflight and auth failures',async t=>{
+test('all-origin CORS works with bearer requests without cookies, preflight and auth failures',async t=>{
  const {base}=await start(t,{username:'jag',password:'long-test-password'});
  for(const origin of ['http://localhost:3017','https://jag.example.test','https://any-other.example.test','null']){
   const preflight=await fetch(`${base}/v1/workspace/projects`,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type, authorization'}});
-  assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-origin'),origin);assert.equal(preflight.headers.get('access-control-allow-credentials'),'true');assert.match(preflight.headers.get('access-control-allow-headers'),/Authorization/i);assert.match(preflight.headers.get('vary'),/Origin/i);
-  const denied=await fetch(`${base}/health`,{headers:{Origin:origin}});assert.equal(denied.status,401);assert.equal(denied.headers.get('access-control-allow-origin'),origin);
-  const allowed=await fetch(`${base}/health`,{headers:{Origin:origin,Authorization:'Basic '+Buffer.from('jag:long-test-password').toString('base64')}});assert.equal(allowed.status,200);assert.equal(allowed.headers.get('access-control-allow-origin'),origin);
+  assert.equal(preflight.status,204);assert.equal(preflight.headers.get('access-control-allow-origin'),'*');assert.equal(preflight.headers.get('access-control-allow-credentials'),null);assert.match(preflight.headers.get('access-control-allow-headers'),/Authorization/i);assert.match(preflight.headers.get('vary'),/Access-Control-Request-Headers/i);
+  const denied=await fetch(`${base}/health`,{headers:{Origin:origin}});assert.equal(denied.status,401);assert.equal(denied.headers.get('access-control-allow-origin'),'*');
+  const allowed=await fetch(`${base}/health`,{headers:{Origin:origin,Authorization:'Basic '+Buffer.from('jag:long-test-password').toString('base64')}});assert.equal(allowed.status,200);assert.equal(allowed.headers.get('access-control-allow-origin'),'*');
  }
 });
 
 test('GOSH project detail, duplicate prevention, archive and restore retain inspection history',async t=>{
- const {rpc}=await start(t);const p=(await rpc('projects',['jag'])).data.data[0];assert.equal(p.buildings.length,15);assert.equal(p.archivedBuildings.length,3);assert.match(p.address,/WC1N 3JH/);assert.ok(p.sourceUrls.length>=5);
+ const {rpc}=await start(t);const p=(await rpc('projects',['jag'])).data.data[0];assert.equal(p.buildings.length,18);assert.deepEqual(p.archivedBuildings,[]);
+ assert.equal(p.historicalBuildings.length,3);
+ assert.ok(p.historicalBuildings.every(b=>b.isArchived));
+ const tmv=(await rpc('templateCatalog',['jag'])).data.data.filter(t=>t.type==='TMV_PPM');
+ assert.equal(tmv.length,12);
+ assert.equal(new Set(tmv.map(t=>t.buildingId)).size,12);
+ for(const t of tmv)assert.equal(p.buildings.find(b=>b._id===t.buildingId)?.reference,t.tmv.sheet.trim());
+ assert.match(p.address,/WC1N 3JH/);assert.ok(p.sourceUrls.length>=5);
  const updated=await rpc('updateProject',['jag',p._id,{name:p.name,siteContact:'Estates team',contractor:'JAG',city:'London',website:'https://www.gosh.nhs.uk/',expectedUpdatedAt:p.updatedAt}]);assert.equal(updated.status,200);assert.equal(updated.data.data.siteContact,'Estates team');assert.equal(updated.data.data.city,'London');
  assert.equal((await rpc('updateProject',['jag',p._id,{startDate:'2027-02-01',endDate:'2027-01-01'}])).status,400);
  const b=(await rpc('createBuilding',['jag',p._id,{name:'Annex test',reference:'ANNEX',category:'Support',estateStatus:'Verify with JAG',floors:'2'}])).data.data;assert.equal(b.category,'Support');assert.equal((await rpc('createBuilding',['jag',p._id,{name:'annex test'}])).status,400);
@@ -64,6 +72,7 @@ test('GOSH project detail, duplicate prevention, archive and restore retain insp
  const sched=(await rpc('scheduleCreate',['jag',{projectId:p._id,buildingId:b._id,title:'Visit',plannedAt:'2027-01-01T12:00:00Z'}])).data.data;
  assert.equal((await rpc('setBuildingArchived',['jag',p._id,b._id,true,b.updatedAt])).status,400);assert.equal((await rpc('scheduleDelete',['jag',sched._id])).status,200);
  const archived=await rpc('setBuildingArchived',['jag',p._id,b._id,true,b.updatedAt]);assert.equal(archived.status,200);assert.equal(archived.data.data.isArchived,true);
+ assert.deepEqual((await rpc('projects',['jag'])).data.data[0].archivedBuildings.map(item=>item._id),[b._id]);
  assert.equal((await rpc('buildings',['jag',p._id])).data.data.some(x=>x._id===b._id),false);
  assert.equal((await rpc('createInspection',['jag',{projectId:p._id,buildingId:b._id,templateId:fcuTemplate._id}])).status,400);
  assert.equal((await rpc('getInspection',['jag',inspection._id])).data.data.building._id,b._id);

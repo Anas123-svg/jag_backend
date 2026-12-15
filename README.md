@@ -23,6 +23,12 @@ Invoke-RestMethod http://localhost:4000/api/health
 
 Initial startup seeds GOSH buildings and TMV PPM, AHU PPM, AHU Checklist and FCU templates only where needed. Existing record IDs and inspection snapshots are preserved by migrations. MongoDB collections: projects, buildings, assets, templates, inspections, schedules, members, workspace_meta.
 
+### GOSH monthly TMV workbooks
+
+On startup, the version 2 import matches each of the 12 building tabs in `JAG GOSH Nov TT2026.xlsx` to its registered reference. It updates the read-only version 1 templates, restores missing entries and keeps inspection snapshots and original Excel row numbers. New GOSH TMV inspections use the worksheet for their selected building. The shared register still supports non-TMV locations.
+
+The migration archives empty duplicate building aliases only when there are no linked assets, inspections, appointments or templates. The removed buildings remain available for review. Sync pending offline records before upgrading so older template versions can finish uploading.
+
 ## Atlas connection troubleshooting (updated)
 
 Run `npm ci`, then `npm run check:mongo` from the backend directory with the existing `.env`. The diagnostic resolves SRV records, tests TCP and TLS to Atlas nodes, then attempts an authenticated MongoDB ping and checks replica-set support. It does not modify records or print the URI/password. TLS alert 80 can be caused by Atlas IP access rules or network interception; verify the cluster is active and the current public IP and deployment egress IP are in Atlas Network Access. Allow outbound TCP 27017. Try a different trusted network if needed. For SRV DNS failures only, set `MONGODB_DNS_SERVERS=8.8.8.8,1.1.1.1` (when reachable), or use the Atlas-generated standard URI. System DNS is the default. The new startup retries transient connection failures with bounded backoff, and exits nonzero if unavailable. Never disable certificate verification.

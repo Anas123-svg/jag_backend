@@ -10,6 +10,24 @@ test('question photo arrays accept valid Cloudinary URLs and empty arrays',()=>{
   assert.doesNotThrow(()=>validateMediaWrite(operation,['jag','inspection',{answers:{[key]:value,'ahu-lighting':'Yes'}}]));
  }
 });
+
+test('AHU date fields reject new photos but keep earlier evidence and question colours on edit',async()=>{
+ const state=makeLocalSeed();
+ const {workspaceAPI}=createWorkspaceService({read:async fn=>fn(state),mutate:async fn=>fn(state)});
+ const building=state.buildings.find(b=>!b.isArchived);
+ const details={projectId:building.projectId,buildingId:building._id,templateId:'jag-ahu-ppm'};
+ const saved=(await workspaceAPI.createInspection('jag',details)).data;
+ for(const id of ['ahu-ppm-date','ahu-start','ahu-completion']){
+  const answers={[id+':question:photos']:[photo(1)]};
+  await assert.rejects(async()=>workspaceAPI.createInspection('jag',{...details,answers}),{httpStatus:422});
+  await assert.rejects(async()=>workspaceAPI.updateInspection('jag',saved._id,{answers,expectedVersion:saved.version}),{httpStatus:422});
+ }
+ const old=state.inspections.find(row=>row._id===saved._id);
+ old.answers['ahu-start:question:photos']=[photo(2)];
+ const answers={...old.answers,'ahu-lighting':'Yes','ahu-lighting:color':'orange','ahu-secure':'No','ahu-secure:color':'red','ahu-start':'2026-12-15T13:00'};
+ await workspaceAPI.updateInspection('jag',saved._id,{answers,expectedVersion:saved.version});
+ assert.deepEqual((await workspaceAPI.getInspection('jag',saved._id)).data.answers,answers);
+});
 test('invalid, oversized and embedded question photo payloads are rejected',()=>{
  for(const value of [photo(1),null,{},[42],['https://example.com/image.jpg'],['javascript:alert(1)'],['data:image/png;base64,YWJj'],Array.from({length:11},(_,i)=>photo(i))]){
   assert.throws(()=>validateMediaWrite('updateInspection',['jag','inspection',{answers:{[key]:value}}]),e=>e.httpStatus===422);

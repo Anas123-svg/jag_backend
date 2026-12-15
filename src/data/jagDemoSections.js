@@ -1,8 +1,9 @@
+import {checklistNotice} from './templateWording.js';
 export const sampleSections = [
   {
     "id": "section-1",
     "title": "TMV servicing & temperature checks",
-    "description": "Illustrative demo checks \u2014 verify against approved JAG procedures.",
+    "description": checklistNotice,
     "blocks": [
       {
         "id": "jag-1.1",
@@ -99,7 +100,7 @@ export const sampleSections = [
   {
     "id": "section-2",
     "title": "Water outlet / shower maintenance",
-    "description": "Illustrative demo checks \u2014 verify against approved JAG procedures.",
+    "description": checklistNotice,
     "blocks": [
       {
         "id": "jag-2.1",
@@ -196,7 +197,7 @@ export const sampleSections = [
   {
     "id": "section-3",
     "title": "Air handling unit inspection",
-    "description": "Illustrative demo checks \u2014 verify against approved JAG procedures.",
+    "description": checklistNotice,
     "blocks": [
       {
         "id": "jag-3.1",

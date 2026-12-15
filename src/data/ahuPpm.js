@@ -1,3 +1,4 @@
+import {ahuDescription,sectionWording} from './templateWording.js';
 import {isDisplayableImage} from '../utils/mediaUrls.js';
 // Transcribed from scan0003.pdf (odd pages) and scan0004.pdf (even pages,
 // reverse order). Page 34 was not supplied. Do not invent its questions.
@@ -11,7 +12,7 @@ const photo = (id,label) => field(id,label,'photo',{multiple:true});
 const date = (id,label) => field(id,label,'datetime-local');
 const section = (id,title,sourcePages,blocks,description='') => ({id:`ahu-section-${id}`,title,sourcePages,description,blocks});
 export const ahuPpmV2Sections = [
- section('details','HTM 03-01 Twelve Month Inspection','2–3',[
+ section('details','Inspection details','2–3',[
   text('site','Site'),text('unit','Air Handling Unit'),text('age','Air handling unit age'),text('served','Area served'),text('plant-room','Plant room/area'),date('ppm-date','Date of PPM'),text('engineer','Engineers Name'),date('start','Engineer Start Date and Time'),photo('label','AHU Label')]),
  section('location','Plant location','3',[photo('location','Photo of AHU and surrounding area'),check('lighting','Is there adequate lighting in plant area?'),check('secure','Is plant area secure from unauthorized access?'),check('debris','Is plant area free from debris?'),notes('location-notes')]),
  section('readings','Readings before switch off','4–5',[notes('inverter-reading','Inverter reading'),photo('inverter-photo','Inverter reading'),text('prefilter-reading','Prefilter readings'),photo('prefilter-gauge','Prefilter gauge'),text('secondary-reading','Secondary filter readings'),photo('secondary-gauge','Secondary Filter Gauge'),text('return-reading','Return filter reading')],'Take readings before switching off and isolating AHU.'),
@@ -36,7 +37,8 @@ export const ahuPpmV2Sections = [
 // Stable per-section IDs also allow existing v2 inspections to record comments
 // without overwriting their saved template snapshots or original Notes fields.
 export function withAhuSectionComments(sections=[]) {
- return sections.map(s=>{
+ return sections.map(section=>{
+  const s=sectionWording(section);
   const blocks=s.blocks||[], id=`${s.id}-comments`;
   if(blocks.some(b=>b.id===id)) return s;
   const comment={id,label:'Section comments',type:'textarea',required:false,sectionComment:true};
@@ -47,9 +49,9 @@ export function withAhuSectionComments(sections=[]) {
 export const ahuPpmSections = withAhuSectionComments(ahuPpmV2Sections);
 export const ahuPpmTemplate = {
  id:'jag-ahu-ppm',_id:'jag-ahu-ppm',name:'AHU PPM',inspectionKind:'AHU_PPM',type:'HXC_AUDIT',
- description:'HTM 03-01 Twelve Month Inspection — reconstructed from supplied inspection report (page 34 unavailable).',
+ description:ahuDescription,
  sections:ahuPpmSections,version:3,isActive:true,canEdit:false,allowWorkspaceEdit:false,
- reportConfig:{layout:AHU_PPM_LAYOUT,title:'AHU PPM',subtitle:'HTM 03-01 Twelve Month Inspection',footerText:'JAG',showMethod:false,showRatingBands:false,showSummary:false,showActionTracker:false,showDeclaration:false,showAppendix:false},
+ reportConfig:{layout:AHU_PPM_LAYOUT,title:'AHU PPM',subtitle:'',footerText:'JAG',showMethod:false,showRatingBands:false,showSummary:false,showActionTracker:false,showDeclaration:false,showAppendix:false},
 };
 export const localDateTime = (date=new Date()) => new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
 export function ahuAnswerChange(answers,key,value) {
@@ -74,5 +76,5 @@ export function ahuReportHtml(r,esc) {
  if(b.type==='photo') { const pics=(Array.isArray(v)?v:[v]).filter(isAhuImage);return pics.length?pics.map((p,i)=>`<tr><th>${i===0?esc(b.label):esc(b.label)+' (continued)'}</th><td>${image(p,'photo')}</td></tr>`).join(''):`<tr><th>${esc(b.label)}</th><td>—</td></tr>`; }
  return `<tr><th>${esc(b.label)}</th><td>${b.type==='signature'&&isAhuImage(v)?image(v,'signature'):esc(v||'—')}</td></tr>`;
  }).join('')}</tbody></table></section>`).join('');
- return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(r.title||'AHU PPM')}</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font:11pt Arial,sans-serif;color:#27343a;margin:0}.cover{height:250mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;break-after:page}.logo{width:190px;max-width:70%;margin-bottom:30px}h1{font-size:24pt;margin:0 0 12px;color:#14738f}.cover p{margin:5px 0}h2{font-size:12pt;background:#34454d;color:white;padding:8px 10px;margin:15px 0 0;break-after:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:7px;border:1px solid #dce2e5;overflow-wrap:anywhere;white-space:pre-wrap}th{font-weight:normal;width:43%;background:#f5f7f8}tr{break-inside:avoid}.photo{display:block;max-width:100%;max-height:112mm;object-fit:contain}.signature{max-width:100%;max-height:30mm}.guidance{font-style:italic;font-size:10pt;margin:6px 0}.source-note{font-size:9pt;color:#53616a} </style></head><body><div class="cover"><img class="logo" src="${typeof location!=='undefined'?esc(location.origin):''}/jag-logo.png" alt="JAG"><h1>AHU PPM</h1><h3>HTM 03-01 Twelve Month Inspection</h3><p>${esc(a['ahu-unit']||'—')}</p><p>${esc(a['ahu-site']||r.projectId?.name||'—')}</p><p>${esc(r.building?.name||'')}</p><p>${esc(a['ahu-ppm-date']||r.inspectionDate||'—')}</p><p>Record ${esc(r._id||'')}</p></div>${rows}${r.notes?`<h2>Additional inspection notes</h2><p>${esc(r.notes)}</p>`:''}<p class="source-note">Template reconstructed from supplied pages; original page 34 was unavailable.</p></body></html>`;
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(r.title||'AHU PPM')}</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font:11pt Arial,sans-serif;color:#27343a;margin:0}.cover{height:250mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;break-after:page}.logo{width:190px;max-width:70%;margin-bottom:30px}h1{font-size:24pt;margin:0 0 12px;color:#14738f}.cover p{margin:5px 0}h2{font-size:12pt;background:#34454d;color:white;padding:8px 10px;margin:15px 0 0;break-after:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:7px;border:1px solid #dce2e5;overflow-wrap:anywhere;white-space:pre-wrap}th{font-weight:normal;width:43%;background:#f5f7f8}tr{break-inside:avoid}.photo{display:block;max-width:100%;max-height:112mm;object-fit:contain}.signature{max-width:100%;max-height:30mm}.guidance{font-style:italic;font-size:10pt;margin:6px 0} </style></head><body><div class="cover"><img class="logo" src="${typeof location!=='undefined'?esc(location.origin):''}/jag-logo.png" alt="JAG"><h1>AHU PPM</h1><p>${esc(a['ahu-unit']||'—')}</p><p>${esc(a['ahu-site']||r.projectId?.name||'—')}</p><p>${esc(r.building?.name||'')}</p><p>${esc(a['ahu-ppm-date']||r.inspectionDate||'—')}</p><p>Record ${esc(r._id||'')}</p></div>${rows}${r.notes?`<h2>Additional inspection notes</h2><p>${esc(r.notes)}</p>`:''}</body></html>`;
 }

@@ -26,14 +26,65 @@ export const GOSH_BUILDINGS = [
  ['Frontage Building','FRONTAGE','Historical','Historical / closed','Former building closed for the Children’s Cancer Centre redevelopment. Retained for historical reference.','', 'https://www.gosh.nhs.uk/news/creating-new-homes-for-gosh-services-based-in-the-frontage-building/',true],
  ['Children’s Cancer Centre','CCC','Development','Under construction','Redevelopment project; not assumed to be a commissioned maintenance location.','',cancer,true],
  ['Ormond House','ORMOND','Support','Verify with JAG','Listed on the 2018 hospital map; current use and contract scope unverified.','',oldMap,true],
-].map(([name,reference,category,estateStatus,description,address,sourceUrl,isArchived=false],i)=>Object.freeze({_id:`gosh-building-${i+1}`,id:`gosh-building-${i+1}`,projectId:GOSH_ID,name,reference,category,estateStatus,description,address,sourceUrl,isArchived}));
+].map(([name,reference,category,estateStatus,description,address,sourceUrl,isArchived=false],i)=>Object.freeze({_id:`gosh-building-${i+1}`,id:`gosh-building-${i+1}`,projectId:GOSH_ID,name,reference,category,estateStatus,description,address,sourceUrl,isArchived,...(isArchived?{registerCleared:true}:{})}));
+// The TMV worksheet references identify buildings independently of tab order.
+// Further estate and AHU locations have no TMV sheet.
+const tmvReferences = new Set([
+ 'MSCB', 'OBW', 'Main Nurses Home', 'Long Yard Nursery', 'Southwood Building',
+ 'Italian Building', 'Barclay House', 'PICB', 'VCB', 'Weston House', 'West Link', 'ZCR',
+]);
+export const GOSH_TMV_BUILDINGS = GOSH_BUILDINGS.filter(b=>tmvReferences.has(b.reference));
+const normalise = value=>String(value||'').trim().toLowerCase().replace(/\s+/g,' ');
+
+export function goshBuildingFor(buildings, source) {
+ const rows = buildings.filter(b=>b.projectId===GOSH_ID);
+ const linked = rows.find(b=>b._id===source._id || b.id===source.id);
+ if (linked) return linked;
+ // An earlier import may have kept an existing manual ID. Never borrow
+ // another registered building just because its display name was edited.
+ const aliases = [source.name, source.reference].map(normalise);
+ const candidates = rows.filter(b=>!GOSH_BUILDINGS.some(item=>item._id===b._id ||
+  (item!==source && [item.reference,item.name].map(normalise).includes(normalise(b.reference)))));
+ return candidates.find(b=>aliases.includes(normalise(b.reference)))
+     || candidates.find(b=>aliases.includes(normalise(b.name)));
+}
+
+// Archive only empty duplicate aliases. Keep every original ID and never
+// remove a building with linked records, photos or its own site details.
+export function archiveEmptyTmvDuplicates(s) {
+ const linked = new Set([...(s.inspections||[]),...(s.schedules||[]),...(s.assets||[]),...s.templates].map(row=>row.buildingId));
+ for(const source of GOSH_TMV_BUILDINGS){
+  const primary=goshBuildingFor(s.buildings,source);
+  if(!primary || primary.isArchived)continue;
+  const aliases=[source.name,source.reference].map(normalise);
+  for(const b of s.buildings){
+   if(b===primary || b.projectId!==GOSH_ID || b.isArchived || linked.has(b._id))continue;
+   if(GOSH_BUILDINGS.some(item=>item._id===b._id))continue;
+   if(!aliases.includes(normalise(b.name)) || (b.reference&&!aliases.includes(normalise(b.reference))))continue;
+   if(b.photos?.length || b.address || b.floors || b.description || b.category || b.sourceUrl)continue;
+   b.isArchived=true;
+  }
+ }
+}
+
+export function hasTmvWorkbook(projectId, buildings, buildingId) {
+ return projectId!==GOSH_ID || GOSH_TMV_BUILDINGS.some(source=>
+   goshBuildingFor(buildings,source)?._id===buildingId);
+}
+
 const defaults={clientName:'Great Ormond Street Hospital for Children NHS Foundation Trust',address:'Great Ormond Street, London WC1N 3JH, United Kingdom',description:'Specialist children’s hospital in London, established in 1852. JAG project register for planned and reactive mechanical maintenance; actual contract scope and asset inventory require JAG confirmation.',type:'Maintenance',code:'GOSH',city:'London',region:'Greater London',postalCode:'WC1N 3JH',country:'United Kingdom',website:'https://www.gosh.nhs.uk/',sitePhone:'+44 20 7405 9200',accessInstructions:'Confirm contractor access and appointment arrangements with the hospital estates team before attending.',safetyNotes:'Follow hospital-approved permits, infection prevention procedures and site induction. Confirm requirements with JAG and the estates team.',sourceUrls:[navigation,travel,contact,redevelopment,cancer,map],contractor:'JAG Mechanical Building Services Ltd'};
 export function installGoshBuildings(s){
  if(!Array.isArray(s.buildings))s.buildings=[];
  let project=s.projects.find(p=>p._id===GOSH_ID);
  if(!project){project={_id:GOSH_ID,id:GOSH_ID,workspaceId:'jag',status:'active',name:'Great Ormond Street Hospital'};s.projects.push(project);}
  // Versioned one-time enrichment: subsequent user edits/archives survive restarts.
- if(s.goshEstateSeedVersion===1)return s;
+ if(s.goshEstateSeedVersion===1){
+  // Restore missing workbook buildings before legacy records are reassigned.
+  for(const building of GOSH_TMV_BUILDINGS){
+   if(!goshBuildingFor(s.buildings,building))s.buildings.push({...building,floors:'',photos:[]});
+  }
+  return s;
+ }
  if(!project.name||project.name==='Great Ormond Street Hospital (Demo)')project.name='Great Ormond Street Hospital';
  if(['London','London — illustrative site'].includes(project.address))project.address='';
  if(['Hospital building maintenance project.','Monthly TMV PPM — building records imported from the supplied workbook.'].includes(project.description))project.description='';
@@ -46,8 +97,7 @@ export function installGoshBuildings(s){
    for(const [key,value] of Object.entries(building))if(existing[key]==null||existing[key]==='')existing[key]=value;
   }else{
    // A manually added matching name/reference must not create a duplicate; preserve its ID.
-   const norm=v=>String(v||'').trim().toLowerCase();
-   const match=s.buildings.find(b=>b.projectId===GOSH_ID&&(norm(b.name)===norm(building.name)||norm(b.reference)===norm(building.reference)));
+   const match=goshBuildingFor(s.buildings,building);
    if(match){for(const key of ['category','estateStatus','sourceUrl','description','address'])if(!match[key])match[key]=building[key];}
    else s.buildings.push({...building,floors:'',photos:[]});
   }

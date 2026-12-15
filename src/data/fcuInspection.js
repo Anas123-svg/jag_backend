@@ -1,3 +1,4 @@
+import {sectionWording} from './templateWording.js';
 import {isDisplayableImage} from '../utils/mediaUrls.js';
 // Digitized from the supplied FCU_Inspection.docx (all 13 sections).
 export const FCU_LAYOUT = "fcu-inspection-gosh-v1";
@@ -67,7 +68,7 @@ export const fcuSections = [
         "required": false
       }
     ],
-    "description": "Key: S = Satisfactory / U = Unsatisfactory / N/A = Not applicable. Record untested items and reasons in comments. Follow RAMS, safe isolation and GOSH infection control requirements."
+    "description": ""
   },
   {
     "id": "fcu-section-general",
@@ -964,7 +965,8 @@ export function fcuGridRows(section){
 export function fcuReportHtml(r,esc){
  const a=r.answers||{}, sections=r.templateSnapshot||[];
  const value=b=>b.type==='signature'&&fcuSignature(a[b.id])?`<img class="signature" alt="Engineer signature" src="${esc(a[b.id])}">`:esc(a[b.id]||'—');
- const rows=sections.map((s,i)=>{
+ const rows=sections.map((section,i)=>{
+  const s=sectionWording(section);
   let body;
   if(s.tableKind==='checks'){
    const checks=s.blocks.filter(b=>b.fcuCheck),comments=s.blocks.filter(b=>!b.fcuCheck);

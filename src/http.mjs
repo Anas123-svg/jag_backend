@@ -10,6 +10,7 @@ import {createWorkspaceService} from './api/workspaceService.js';
 
 const MAX_BODY=24*1024*1024;
 const rules={
+ projectAssets:['w','id'],
  buildings:['w','id'],createBuilding:['w','id','obj'],updateBuilding:['w','id','id','obj'],setBuildingArchived:['w','id','id','bool','id?'],assets:['w','id','id'],saveAsset:['w','id','id','obj','id?'],
  projects:['w'],projectManagers:['w'],createProject:['w','obj'],updateProject:['w','id','obj'],members:['w'],inviteClientTeammate:['w','obj'],updateClientTeammate:['w','id','bool'],deleteClientTeammate:['w','id'],resendInvitation:['w','id'],
  templateCatalog:['w'],assignedTemplates:['w'],getTemplate:['w','id'],updateTemplate:['w','id','obj'],inspectionOverview:['w'],inspections:['w'],getInspection:['w','id'],createInspection:['w','obj'],updateInspection:['w','id','obj'],deleteInspection:['w','id','num?'],
