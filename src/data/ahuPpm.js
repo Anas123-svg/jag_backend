@@ -1,4 +1,5 @@
 import {ahuDescription,sectionWording} from './templateWording.js';
+import {ahuPhotoSections,ahuSectionComment,hasAfterPhotoNotes,strainerPhotos} from './ahuPhotoLayout.js';
 import {isDisplayableImage} from '../utils/mediaUrls.js';
 // Transcribed from scan0003.pdf (odd pages) and scan0004.pdf (even pages,
 // reverse order). Page 34 was not supplied. Do not invent its questions.
@@ -28,7 +29,7 @@ export const ahuPpmV2Sections = [
  section('return-filters','Return Filters','13',[check('return-housing','Filter housing/frame in good condition?')]),
  section('fans','Fan and Motors','13–16',[check('fan-condition','Is the Fan in good condition?'),photo('fan-before','Fan before clean'),photo('blades-before','Fan blades before clean'),check('fan-mount-condition','Are all fan connections and mounts in good condition?'),photo('fan-mounts','Fan mounts'),notes('fan-notes')]),
  section('belts','Belts','16–18',[text('belts','Belts'),text('bearings','Bearings'),notes('belt-notes','notes'),check('motors','Motors in good condition?'),photo('motor-before','Motor before clean'),check('electrical','Check electrical connections are good and tight.'),check('motor-fixings','Motor fixings in good condition and tight?'),notes('motor-notes'),field('pulleys','Are pulleys aligned correctly?','radio',{options:[...yesNo,'Direct drive']})]),
- section('coils','Frost, heating and cooling coils.','18–22',[text('frost-coil','Frost coil'),text('recovery-coil','Energy Recovery coil'),text('cooling-coil','Cooling coil'),photo('cooling-down-before','Cooling Coil down stream before clean.'),photo('cooling-up-before','Cooling Coil Up Stream Before Clean'),text('drip-tray','Cooling coil drip tray.'),photo('drip-before','Cooling coil drip tray before clean.'),text('trap-condition','Glass trap condition before clean.'),photo('trap-before','Trap before clean'),text('heater-battery','Heater Battery'),photo('heater-down-before','Heater Battery down steam before clean.'),photo('heater-up-before','Heater Battery Up Stream Before Clean'),notes('coil-notes','Any Additional Notes on Coils')]),
+ section('coils','Frost, heating and cooling coils.','18–22',[text('frost-coil','Frost coil'),text('recovery-coil','Energy Recovery coil'),text('cooling-coil','Cooling coil'),photo('cooling-down-before','Cooling Coil down stream before clean.'),photo('cooling-up-before','Cooling Coil Up Stream Before Clean'),text('drip-tray','Cooling coil drip tray.'),photo('drip-before','Cooling coil drip tray before clean.'),text('trap-condition','Glass trap condition before clean.'),photo('trap-before','Trap before clean'),text('heater-battery','Heater Battery'),photo('heater-down-before','Heater Battery down stream before clean.'),photo('heater-up-before','Heater Battery Up Stream Before Clean'),notes('coil-notes','Any Additional Notes on Coils')]),
  section('humidifier','Humidifier (if installed)','22',[check('humidifier','Is There A Humidifier Installed?')]),
  section('after','After Photos','22–33',[photo('louvres-after','Louvres After Clean'),photo('damper-after','Damper after clean'),photo('return-after','Return duct work after clean'),photo('new-primary','New Primary Filters'),photo('fan-after','Fan after clean'),photo('blades-after','Fan Blades After Clean'),photo('motor-after','Motor after clean'),photo('cooling-down-after','Cooling Coil down stream after clean.'),photo('cooling-up-after','Cooling Coil up stream after clean.'),photo('trap-after','Cooling Coil glass trap after clean.'),photo('heater-down-after','Heater Battery down stream after clean.'),photo('heater-up-after','Heater Battery up stream after clean.'),photo('new-secondary','New Secondary Filters')]),
  section('restart','Readings after restart','33',[text('primary-restart','Primary filter reading after restart'),photo('primary-restart-gauge','Primary filter gauge reading after change'),text('secondary-restart','Secondary filter reading after restart')]),
@@ -36,12 +37,11 @@ export const ahuPpmV2Sections = [
 ];
 // Stable per-section IDs also allow existing v2 inspections to record comments
 // without overwriting their saved template snapshots or original Notes fields.
-export function withAhuSectionComments(sections=[]) {
- return sections.map(section=>{
+export function withAhuSectionComments(sections=[],keepAfterNotes=false) {
+ return ahuPhotoSections(sections,keepAfterNotes).map(section=>{
   const s=sectionWording(section);
-  const blocks=s.blocks||[], id=`${s.id}-comments`;
-  if(blocks.some(b=>b.id===id)) return s;
-  const comment={id,label:'Section comments',type:'textarea',required:false,sectionComment:true};
+  const blocks=s.blocks||[], comment=ahuSectionComment(s.id);
+  if(blocks.some(b=>b.id===comment.id)) return s;
   const signOff=blocks.findIndex(b=>b.type==='signature');
   return {...s,blocks:signOff<0?[...blocks,comment]:[...blocks.slice(0,signOff),comment,...blocks.slice(signOff)]};
  });
@@ -54,26 +54,54 @@ export const ahuPpmTemplate = {
  reportConfig:{layout:AHU_PPM_LAYOUT,title:'AHU PPM',subtitle:'',footerText:'JAG',showMethod:false,showRatingBands:false,showSummary:false,showActionTracker:false,showDeclaration:false,showAppendix:false},
 };
 export const localDateTime = (date=new Date()) => new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+// Keep access status separate from any photos documenting the obstruction.
+const accessPhotos = new Set(['ahu-heater-down-before','ahu-heater-up-before','ahu-heater-down-after','ahu-heater-up-after',
+ ...strainerPhotos.map(b=>b.id)]);
+export const ahuAccessKey = block => block?.type==='photo' && accessPhotos.has(block.id) ? `${block.id}:notAccessible` : null;
+export function isAhuNotAccessible(block,answers) {
+ const key=ahuAccessKey(block);
+ return key!==null && answers[key]===true;
+}
+// The photo array stays under its original ID. Keep notes when access changes.
+export const ahuPhotoNoteKey = block => ahuAccessKey(block) ? `${block.id}:notes` : null;
+export function ahuPhotoResponse(block,answers={}) {
+ if(isAhuNotAccessible(block,answers))return 'Not Accessible';
+ const key=ahuPhotoNoteKey(block);
+ return key && typeof answers[key]==='string' ? answers[key] : '';
+}
 export function ahuAnswerChange(answers,key,value) {
  const next={...answers,[key]:value};
+ if(key.endsWith(':notAccessible')&&!value)delete next[key];
+ if(key.endsWith(':notes')&&value==='')delete next[key];
  if(key==='ahu-signature' && isAhuImage(value)) next['ahu-completion']=localDateTime();
  return next;
 }
 export const isAhuPpm = config => config?.layout === AHU_PPM_LAYOUT;
 export const isAhuImage = v => isDisplayableImage(v);
 export function ahuProgress(sections,answers={}) {
- const fields=(sections||[]).flatMap(s=>s.blocks||[]).filter(b=>!b.sectionComment);
- const filled=b=>b.type==='photo'?(Array.isArray(answers[b.id])&&answers[b.id].some(isAhuImage)):b.type==='signature'?isAhuImage(answers[b.id]):String(answers[b.id]??'').trim()!=='';
+ const fields=ahuPhotoSections(sections||[]).flatMap(s=>s.blocks||[]).filter(b=>!b.sectionComment);
+ const filled=b=>{
+  if(b.type==='photo')return ahuPhotoResponse(b,answers).trim()!==''||(Array.isArray(answers[b.id])&&answers[b.id].some(isAhuImage));
+  return b.type==='signature'?isAhuImage(answers[b.id]):String(answers[b.id]??'').trim()!=='';
+ };
  return {total:fields.length,completed:fields.filter(filled).length,firstMissing:fields.find(b=>!filled(b))?.id||''};
 }
 // Each photo is its own table row. This lets print pagination break between
 // photos rather than cutting off a large group of images across A4 pages.
 export function ahuReportHtml(r,esc) {
- const a=r.answers||{}, sections=withAhuSectionComments(r.templateSnapshot||[]);
+ const a=r.answers||{}, sections=withAhuSectionComments(r.templateSnapshot||[],hasAfterPhotoNotes(a));
  const image=(src,cls='')=>`<img class="${cls}" src="${esc(src)}" alt="Inspection evidence">`;
  const rows=sections.map(s=>`<section><h2>${esc(s.title)}</h2>${s.description?`<p class="guidance">${esc(s.description)}</p>`:''}<table><tbody>${(s.blocks||[]).map(b=>{
  const v=a[b.id];
- if(b.type==='photo') { const pics=(Array.isArray(v)?v:[v]).filter(isAhuImage);return pics.length?pics.map((p,i)=>`<tr><th>${i===0?esc(b.label):esc(b.label)+' (continued)'}</th><td>${image(p,'photo')}</td></tr>`).join(''):`<tr><th>${esc(b.label)}</th><td>—</td></tr>`; }
+ if(b.type==='photo') {
+   const pics=(Array.isArray(v)?v:[v]).filter(isAhuImage);
+   const response=esc(ahuPhotoResponse(b,a).trim());
+   return (pics.length?pics:[null]).map((p,i)=>{
+     const label=i===0?esc(b.label):esc(b.label)+' (continued)';
+     const content=(i===0?response:'')+(p?image(p,'photo'):'');
+     return `<tr><th>${label}</th><td>${content||'—'}</td></tr>`;
+   }).join('');
+ }
  return `<tr><th>${esc(b.label)}</th><td>${b.type==='signature'&&isAhuImage(v)?image(v,'signature'):esc(v||'—')}</td></tr>`;
  }).join('')}</tbody></table></section>`).join('');
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(r.title||'AHU PPM')}</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font:11pt Arial,sans-serif;color:#27343a;margin:0}.cover{height:250mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;break-after:page}.logo{width:190px;max-width:70%;margin-bottom:30px}h1{font-size:24pt;margin:0 0 12px;color:#14738f}.cover p{margin:5px 0}h2{font-size:12pt;background:#34454d;color:white;padding:8px 10px;margin:15px 0 0;break-after:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:7px;border:1px solid #dce2e5;overflow-wrap:anywhere;white-space:pre-wrap}th{font-weight:normal;width:43%;background:#f5f7f8}tr{break-inside:avoid}.photo{display:block;max-width:100%;max-height:112mm;object-fit:contain}.signature{max-width:100%;max-height:30mm}.guidance{font-style:italic;font-size:10pt;margin:6px 0} </style></head><body><div class="cover"><img class="logo" src="${typeof location!=='undefined'?esc(location.origin):''}/jag-logo.png" alt="JAG"><h1>AHU PPM</h1><p>${esc(a['ahu-unit']||'—')}</p><p>${esc(a['ahu-site']||r.projectId?.name||'—')}</p><p>${esc(r.building?.name||'')}</p><p>${esc(a['ahu-ppm-date']||r.inspectionDate||'—')}</p><p>Record ${esc(r._id||'')}</p></div>${rows}${r.notes?`<h2>Additional inspection notes</h2><p>${esc(r.notes)}</p>`:''}</body></html>`;

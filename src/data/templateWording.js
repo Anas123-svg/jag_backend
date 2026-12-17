@@ -1,3 +1,5 @@
+import {ahuPhotoSections} from './ahuPhotoLayout.js';
+
 // Only replace the old built-in labels. Keep custom copy and saved answers intact.
 const builtIns = new Set(['jag-ppm','jag-tmv-ppm','jag-ahu-ppm','jag-ahu-checklist','jag-fcu-inspection']);
 const oldAhuTitle = /^HTM 03-01(?: ·)? Twelve[ -]month inspection$/i;
@@ -8,6 +10,10 @@ export const ahuDescription = 'Air handling unit planned preventive maintenance.
 export const checklistNotice = 'Verify against approved JAG procedures.';
 
 export function sectionWording(section) {
+  if (section?.id === 'ahu-section-coils' && Array.isArray(section.blocks)) {
+    const old = section.blocks.find(b => b?.id === 'ahu-heater-down-before' && b.label === 'Heater Battery down steam before clean.');
+    if (old) return {...section, blocks:section.blocks.map(b => b === old ? {...b, label:'Heater Battery down stream before clean.'} : b)};
+  }
   if (section?.id === 'ahu-section-details' && oldAhuTitle.test(section.title))
     return {...section, title:'Inspection details'};
   if (section?.id === 'fcu-section-asset' && oldFcuKey.test(String(section.description || '').replace(/\s+/g,' ').trim()))
@@ -34,6 +40,10 @@ export function templateWording(template) {
       || template.description === 'Illustrative maintenance checklist — not an approved JAG procedure.')
     updated.description = checklistNotice;
   if (template.reportConfig) updated.reportConfig = reportWording(template.reportConfig);
-  if (Array.isArray(template.sections)) updated.sections = template.sections.map(sectionWording);
+  if (Array.isArray(template.sections)) {
+    updated.sections = template.sections.map(sectionWording);
+    if ((template._id || template.id) === 'jag-ahu-ppm' && template.version === 3)
+      updated.sections = ahuPhotoSections(updated.sections);
+  }
   return updated;
 }

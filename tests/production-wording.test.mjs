@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {makeLocalSeed,migrateWorkspace} from '../src/api/workspaceService.js';
-import {ahuReportHtml,ahuPpmV2Sections} from '../src/data/ahuPpm.js';
+import {ahuReportHtml,ahuPpmV2Sections,ahuProgress,ahuAnswerChange,ahuAccessKey} from '../src/data/ahuPpm.js';
 import {fcuReportHtml} from '../src/data/fcuInspection.js';
 
 const oldTitle='HTM 03-01 Twelve Month Inspection';
@@ -38,6 +38,76 @@ test('JAG defaults and upgrades clean bundled wording while preserving saved ins
   assert.doesNotMatch(ahuReportHtml(upgraded.inspections[0],String),obsolete);
   assert.doesNotMatch(fcuReportHtml(upgraded.inspections[1],String),obsolete);
   assert.deepEqual(upgraded.inspections,state.inspections);
+});
+
+test('AHU PPM puts both louvre photos in Intake for new and existing workspaces',()=>{
+  const state=makeLocalSeed();
+  const template=s=>s.templates.find(t=>t._id==='jag-ahu-ppm');
+  const intake=t=>t.sections.find(s=>s.id==='ahu-section-intake').blocks;
+  const pair=['ahu-louvres-before','ahu-louvres-after'];
+  const ahu=template(state);
+  assert.deepEqual(intake(ahu).slice(1,3).map(b=>b.id),pair);
+  ahu.sections=structuredClone(ahuPpmV2Sections);
+  const restored=template(migrateWorkspace(state));
+  assert.deepEqual(intake(restored).slice(1,3).map(b=>b.id),pair);
+  assert.equal(restored.sections.flatMap(s=>s.blocks).filter(b=>b.id===pair[1]).length,1);
+  assert.equal(restored.version,ahu.version);
+});
+
+test('a v3 template with the earlier louvre move upgrades once and keeps saved inspection evidence',()=>{
+  const state=makeLocalSeed();
+  const template=s=>s.templates.find(t=>t._id==='jag-ahu-ppm');
+  const current=structuredClone(template(state));
+  const old=template(state);
+  old.sections=structuredClone(ahuPpmV2Sections);
+  const after=old.sections.find(s=>s.id==='ahu-section-after');
+  old.sections.find(s=>s.id==='ahu-section-intake').blocks.splice(2,0,after.blocks.shift());
+  for(const section of old.sections){
+    const comment={id:section.id+'-comments',type:'textarea',label:'Section comments',sectionComment:true,required:false};
+    const index=section.blocks.findIndex(b=>b.type==='signature');
+    section.blocks.splice(index<0?section.blocks.length:index,0,comment);
+  }
+  const building=state.buildings.find(b=>!b.isArchived);
+  state.inspections=[{_id:'saved',templateId:old._id,templateSnapshot:structuredClone(old.sections),
+    projectId:building.projectId,buildingId:building._id,answers:{'ahu-section-after-comments':'Existing photo notes'}}];
+  const migrated=migrateWorkspace(state);
+  assert.deepEqual(template(migrated),current);
+  assert.deepEqual(template(migrateWorkspace(migrated)),current);
+  assert.deepEqual(migrated.inspections,state.inspections);
+  assert.match(ahuReportHtml(migrated.inspections[0],String),/After-clean photo notes[\s\S]*Existing photo notes[\s\S]*Strainers/);
+  const strainers=current.sections.find(s=>s.id==='ahu-section-strainers');
+  const photos=strainers.blocks.filter(b=>b.type==='photo');
+  assert.equal(photos.length,4);
+  const answers=Object.fromEntries(photos.map(b=>[ahuAccessKey(b),true]));
+  assert.equal(ahuProgress([strainers],answers).completed,4);
+});
+
+test('heater photo wording is corrected without changing the saved inspection or custom labels',()=>{
+  const state=makeLocalSeed();
+  const template=s=>s.templates.find(t=>t._id==='jag-ahu-ppm');
+  const heater=sections=>sections.flatMap(s=>s.blocks).find(b=>b.id==='ahu-heater-down-before');
+  const sections=template(state).sections;
+  const row=heater(sections);
+  assert.equal(row.label,'Heater Battery down stream before clean.');
+  row.label='Heater Battery down steam before clean.';
+  assert.equal(heater(template(migrateWorkspace(state)).sections).label,'Heater Battery down stream before clean.');
+  const answers=ahuAnswerChange({},ahuAccessKey(row),true);
+  assert.equal(ahuProgress(sections,answers).completed,1);
+  assert.match(ahuReportHtml({templateSnapshot:sections,answers},String),/Heater Battery down stream before clean\.<\/th><td>Not Accessible/);
+  assert.equal(row.label,'Heater Battery down steam before clean.');
+  row.label='Site specific heater access';
+  assert.equal(heater(template(migrateWorkspace(state)).sections).label,row.label);
+});
+
+test('heater and strainer notes count without photos and stay private while inaccessible',()=>{
+  const answers={'ahu-heater-down-before:notes':'Fins checked','ahu-strainer-heat-after:notes':'Mesh clear'};
+  assert.equal(ahuProgress(ahuPpmV2Sections,answers).completed,2);
+  const render=answers=>ahuReportHtml({templateSnapshot:ahuPpmV2Sections,answers},String);
+  assert.match(render(answers),/Fins checked[\s\S]*Mesh clear/);
+  const blocked=ahuAnswerChange(answers,'ahu-strainer-heat-after:notAccessible',true);
+  assert.doesNotMatch(render(blocked),/Mesh clear/);
+  assert.equal(ahuProgress(ahuPpmV2Sections,blocked).completed,2);
+  assert.equal(blocked['ahu-strainer-heat-after:notes'],'Mesh clear');
 });
 
 test('legacy stock v2 still upgrades while customized AHU PPM sections keep their titles',()=>{
