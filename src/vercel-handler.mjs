@@ -1,6 +1,6 @@
 import {applyCors} from './cors.mjs';
 import {serverSettings} from './config.mjs';
-import {createJagHandler} from './http.mjs';
+import {createJagHandler,liveStatus} from './http.mjs';
 import {classifyMongoError} from './mongo-connection.mjs';
 
 // Vercel rewrites to /api/jag; preserve the public API pathname, whether
@@ -20,7 +20,7 @@ export function createVercelHandler({initialize,env=process.env,logger=console})
  let pending;
  const runtimeEnv={...env,NODE_ENV:'production',MONGODB_CONNECT_ATTEMPTS:env.MONGODB_CONNECT_ATTEMPTS||'1',MONGODB_SELECTION_TIMEOUT_MS:env.MONGODB_SELECTION_TIMEOUT_MS||'8000',MONGODB_CONNECT_TIMEOUT_MS:env.MONGODB_CONNECT_TIMEOUT_MS||'8000',MONGODB_MAX_POOL_SIZE:env.MONGODB_MAX_POOL_SIZE||'5'};
  function getHandler(settings){
-  if(!pending){pending=Promise.resolve().then(()=>initialize(runtimeEnv,settings)).then(({store,auth,sendHelpDesk,helpDeskTo})=>createJagHandler({store,auth,sendHelpDesk,helpDeskTo,logger})).catch(e=>{pending=undefined;throw e;});}
+  if(!pending){pending=Promise.resolve().then(()=>initialize(runtimeEnv,settings)).then(({store,auth,sendHelpDesk,sendReport,helpDeskTo})=>createJagHandler({store,auth,sendHelpDesk,sendReport,helpDeskTo,logger})).catch(e=>{pending=undefined;throw e;});}
   return pending;
  }
  return async function handler(req,res){
@@ -30,7 +30,7 @@ export function createVercelHandler({initialize,env=process.env,logger=console})
    const path=publicPath(req.url);req.url=path;
    // Liveness is intentionally independent of Mongo and admin bootstrap.
    if((path==='/'||path==='/api')&&req.method==='GET')return send(res,200,{ok:true,service:'JAG API',health:'/api/health'});
-   if(path==='/api/live'&&req.method==='GET')return send(res,200,{ok:true});
+   if(path==='/api/live'&&req.method==='GET')return send(res,200,liveStatus);
    if(!path.startsWith('/api/'))return send(res,404,{error:'API route not found.'});
    try{settings=serverSettings(runtimeEnv);}catch{logger.error('JAG Vercel CONFIG: verify JAG_FRONTEND_URL (HTTPS) and PORT.');return send(res,503,{ok:false,code:'CONFIG',error:'Backend environment configuration is incomplete.'});}
    const run=await getHandler(settings);await run(req,res);

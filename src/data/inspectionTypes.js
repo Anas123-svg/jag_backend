@@ -46,7 +46,7 @@ export function templatesForInspection(templates, projectId, buildingId, kind) {
 // Virtual folders keep assigned template IDs, versions and saved inspections intact.
 export const TEMPLATE_FOLDERS = [
   { id: INSPECTION_TYPES.TMV, name: 'Monthly TMV PPM Record', description: 'Preventive Planned Maintenance (PPM)' },
-  { id: AHU_SUBTYPES.PPM, name: 'AHU PPM', description: 'Air handling unit planned preventive maintenance' },
+  { id: AHU_SUBTYPES.PPM, name: 'AHU PPM', description: ahuPpmTemplate.description },
   { id: AHU_SUBTYPES.CHECKLIST, name: 'AHU checklist', description: 'Air handling unit inspection checklists' },
   { id: FCU_KIND, name: 'FCU', description: 'Fan coil unit inspection and maintenance' },
   { id: 'other', name: 'Other templates', description: 'General and existing inspection templates' },

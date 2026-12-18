@@ -21,6 +21,10 @@ Invoke-RestMethod http://localhost:4000/api/health
 # Protected workspace operations now require a bearer token from /api/auth/login.
 ```
 
+For an existing workspace, run `npm run dev:existing` in the backend directory with `HOST=127.0.0.1` and `PORT=4000`. This skips database setup, migrations and account creation at startup. User saves still go to the database configured in the backend's `.env`.
+
+For local frontend development, put `NEXT_PUBLIC_JAG_API_URL=http://127.0.0.1:4000/api` in the frontend's `.env.development.local` and run `npm run dev` there. This overrides the hosted API URL for the development server only. Check `http://127.0.0.1:4000/api/live` for `features.projectClients` before testing **Save clients**.
+
 Initial startup seeds GOSH buildings and TMV PPM, AHU PPM, AHU Checklist and FCU templates only where needed. Existing record IDs and inspection snapshots are preserved by migrations. MongoDB collections: projects, buildings, assets, templates, inspections, schedules, members, workspace_meta.
 
 ### GOSH monthly TMV workbooks
@@ -32,6 +36,16 @@ The migration archives empty duplicate building aliases only when there are no l
 ## Atlas connection troubleshooting (updated)
 
 Run `npm ci`, then `npm run check:mongo` from the backend directory with the existing `.env`. The diagnostic resolves SRV records, tests TCP and TLS to Atlas nodes, then attempts an authenticated MongoDB ping and checks replica-set support. It does not modify records or print the URI/password. TLS alert 80 can be caused by Atlas IP access rules or network interception; verify the cluster is active and the current public IP and deployment egress IP are in Atlas Network Access. Allow outbound TCP 27017. Try a different trusted network if needed. For SRV DNS failures only, set `MONGODB_DNS_SERVERS=8.8.8.8,1.1.1.1` (when reachable), or use the Atlas-generated standard URI. System DNS is the default. The new startup retries transient connection failures with bounded backoff, and exits nonzero if unavailable. Never disable certificate verification.
+
+## Emailing inspection reports
+
+Administrators and managers can save client names and email addresses in a project's **Clients** panel. These contacts have no login or invitation. Administrators, managers and engineers can open **Reports**, choose the envelope on an inspection, select recipients, and send a full PDF or selected sections. The feature uses the existing SMTP settings and requires a connection. Deploy the frontend and backend together.
+
+On the inspection form, **Send report** beside **Download PDF** saves any edits with the current status. Under **Recipients**, select any combination of saved project clients and one manually entered contact. Manual entry works even when the project has no saved clients. The project contact list stays unchanged. Confirm with **Send PDF**.
+
+The browser prepares the attachment from the inspection snapshot. The authenticated `POST /api/report-email` handler checks the inspection version and project, verifies the selected addresses against the project and validates any one-time contact. Each client receives an individual email. A successful response means SMTP acceptance. The sender can review any unconfirmed recipients separately. Emails are never queued for offline replay.
+
+The API accepts PDFs up to 17 MiB within its 24 MiB JSON request limit. Hosting and mail providers may impose smaller limits. The email renderer compresses large photos and keeps all selected evidence. For oversized reports, select fewer sections or photos.
 
 ## Teams, authentication and email
 

@@ -3,8 +3,34 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {createVercelHandler,publicPath} from '../src/vercel-handler.mjs';
 import {createAuth} from '../src/auth.mjs';
+import {makeLocalSeed} from '../src/api/workspaceService.js';
 const env={JAG_FRONTEND_URL:'https://jag.example.com'};
 const quiet={error(){}};
+test('Vercel saves the project client list and returns it on an independent read',async()=>{
+ const db=makeLocalSeed();
+ const project=db.projects[0];
+ const store={read:async fn=>structuredClone(fn(db)),mutate:async fn=>structuredClone(fn(db))};
+ const actor={id:'local-admin',role:'admin',profile:{user:{id:'local-admin'}}};
+ const initialize=async()=>({store,auth:{authenticate:async()=>actor}});
+ await withServer(createVercelHandler({env,logger:quiet,initialize}),async base=>{
+   const rpc=async(name,args)=>{
+     const response=await fetch(base+'/api/jag?__jag_route=v1/workspace/'+name,{
+       method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({args}),
+     });
+     assert.equal(response.status,200);
+     return (await response.json()).data;
+   };
+   const clients=[{name:'Lee Grant',email:'lee@example.test'}];
+   const saved=await rpc('updateProject',['jag',project._id,{clients,expectedUpdatedAt:project.updatedAt}]);
+   assert.deepEqual(saved.clients,clients);
+   const reloaded=(await rpc('projects',['jag'])).find(p=>p._id===project._id);
+   assert.deepEqual(reloaded.clients,clients);
+   for(const url of ['/api/live','/api/jag?__jag_route=live']){
+     const status=await (await fetch(base+url)).json();
+     assert.equal(status.features.projectClients,true);
+   }
+ });
+});
 async function withServer(handler,run){const server=createServer(handler);await new Promise(r=>server.listen(0,'127.0.0.1',r));try{await run('http://127.0.0.1:'+server.address().port);}finally{await new Promise(r=>server.close(r));}}
 test('rewritten and original paths route identically',()=>{assert.equal(publicPath('/api/jag?__jag_route=v1/workspace/projects'),'/api/v1/workspace/projects');assert.equal(publicPath('/api/auth/login?foo=bar'),'/api/auth/login');assert.equal(publicPath('/api/jag'),'/');assert.equal(publicPath('/api/jag?__jag_route=../x'),'/api/invalid');});
 test('root, liveness and preflight do not initialize MongoDB',async()=>{let calls=0;await withServer(createVercelHandler({env,logger:quiet,initialize:async()=>{calls++;throw Error('unavailable');}}),async base=>{assert.equal((await fetch(base+'/')).status,200);assert.equal((await fetch(base+'/api/jag?__jag_route=live')).status,200);const pre=await fetch(base+'/api/auth/login',{method:'OPTIONS',headers:{Origin:env.JAG_FRONTEND_URL}});assert.equal(pre.status,204);assert.equal(pre.headers.get('access-control-allow-origin'),'*');assert.equal((await fetch(base+'/api/live',{headers:{Origin:'https://other.example'}})).headers.get('access-control-allow-origin'),'*');assert.equal(calls,0);});});

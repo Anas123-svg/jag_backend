@@ -1,3 +1,4 @@
+import {createReportEmailService} from './report-email.mjs';
 import {createServer} from 'node:http';
 import {applyCors} from './cors.mjs';
 import {gzip} from 'node:zlib';
@@ -41,13 +42,17 @@ function checkArgs(name,args){
 const fields={
  createBuilding:[2,'clientRecordId name reference address floors description photos category estateStatus'],updateBuilding:[3,'name reference address floors description photos category estateStatus expectedUpdatedAt'],
  saveAsset:[3,'clientRecordId tag name type category floor room description status notes serialNumber manufacturer model photos expectedUpdatedAt'],
- createProject:[1,'clientRecordId name code type address clientName description managerId status startDate endDate imageUrl location city region postalCode country contractor siteContact sitePhone siteEmail website accessInstructions safetyNotes'],updateProject:[2,'name code type address clientName description managerId status startDate endDate imageUrl location city region postalCode country contractor siteContact sitePhone siteEmail website accessInstructions safetyNotes expectedUpdatedAt'],
+ createProject:[1,'clientRecordId name code type address clientName clients description managerId status startDate endDate imageUrl location city region postalCode country contractor siteContact sitePhone siteEmail website accessInstructions safetyNotes'],updateProject:[2,'name code type address clientName clients description managerId status startDate endDate imageUrl location city region postalCode country contractor siteContact sitePhone siteEmail website accessInstructions safetyNotes expectedUpdatedAt'],
  inviteClientTeammate:[1,'name email role createWithTemporaryPassword'],updateTemplate:[2,'sections reportConfig expectedVersion name description'],
  createInspection:[1,'clientRecordId expectedTemplateVersion templateId projectId buildingId assetId inspectionKind status title assignedTo inspectionDate notes answers'],updateInspection:[2,'expectedVersion title notes inspectionDate answers status tmvValues tmvMeta assignedTo'],
  startScheduledInspection:[3,'clientRecordId expectedTemplateVersion projectId buildingId'],
  scheduleCreate:[1,'clientRecordId title projectId buildingId templateId assignedTo plannedAt status notes'],scheduleUpdate:[2,'title projectId buildingId templateId assignedTo plannedAt status notes expectedUpdatedAt'],
  updateLocalSettings:[0,'clientName contactEmail phone notifications']
 };
+// Let deployments verify client support without a login or a project write.
+export const liveStatus={ok:true,features:{
+ projectClients:['createProject','updateProject'].every(name=>fields[name][1].split(' ').includes('clients')),
+}};
 function sanitize(name,args){
  const spec=fields[name];if(!spec)return args;
  const [index,keys]=spec;const input=args[index];if(input==null)return args;const allowed=new Set(keys.split(' '));const output=Object.fromEntries(Object.entries(input).filter(([k])=>allowed.has(k)));
@@ -74,9 +79,10 @@ async function body(req,maxBytes=MAX_BODY){
  if(total>maxBytes)throw fault(sizeMessage,413);
  try{return JSON.parse(Buffer.concat(parts).toString('utf8'),(k,v)=>{if(['__proto__','prototype','constructor'].includes(k))throw Error('Disallowed key');return v;});}catch{throw fault('Invalid JSON payload.');}
 }
-export function createJagHandler({store,username,password,auth,sendHelpDesk,helpDeskTo,logger=console}){
+export function createJagHandler({store,username,password,auth,sendHelpDesk,sendReport,helpDeskTo,logger=console}){
  if(Boolean(username)!==Boolean(password))throw Error('Set both JAG_HTTP_USER and JAG_HTTP_PASSWORD.');
  const expected=username?`Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`:null;
+ const submitReport=createReportEmailService({store,sendReport,logger});
  const submitHelpDesk=createHelpDeskService({sendMail:sendHelpDesk,recipient:helpDeskTo,logger});
  const service=createWorkspaceService(store);const legacyOperations={...service.workspaceAPI,localCorrectiveActions:service.localCorrectiveActions,localProfile:service.localProfile,exportLocalData:service.exportLocalData,updateLocalSettings:service.updateLocalSettings};
  return async(req,res)=>{
@@ -85,7 +91,7 @@ export function createJagHandler({store,username,password,auth,sendHelpDesk,help
    if(applyCors(req,res))return;
    const url=new URL(req.url,'http://localhost');const path=url.pathname;const isApi=path==='/api'||path.startsWith('/api/');
    if(!auth&&expected&&!equal(req.headers.authorization||'',expected)){res.setHeader('WWW-Authenticate','Basic realm="JAG workspace", charset="UTF-8"');return json(res,401,{error:'JAG workspace authentication required.'});}
-   if(path==='/api/live'&&req.method==='GET')return json(res,200,{ok:true});
+   if(path==='/api/live'&&req.method==='GET')return json(res,200,liveStatus);
    if(path==='/api/health'&&req.method==='GET'){try{await store.ping();return json(res,200,{ok:true,database:'mongodb'});}catch{return json(res,503,{ok:false,error:'MongoDB unavailable.'});}}
    let actor=null;
    if(auth&&path.startsWith('/api/')&&path!='/api/health'){
@@ -95,6 +101,11 @@ export function createJagHandler({store,username,password,auth,sendHelpDesk,help
     if(path==='/api/auth/change-password'&&req.method==='POST')return json(res,200,await auth.changePassword(actor,await body(req)));
     if(path==='/api/auth/logout'&&req.method==='POST')return json(res,200,await auth.logout(actor));
     if(actor.pending)throw fault('Change your temporary password before accessing JAG.',403);
+   }
+   if(path==='/api/report-email'){
+    if(!actor)throw fault('Sign in to email a report.',401);
+    if(req.method!=='POST'){res.setHeader('Allow','POST');return json(res,405,{error:'Use POST.'});}
+    return json(res,200,await submitReport(actor,await body(req)));
    }
    if(path==='/api/help-desk'){
     if(!actor)throw fault('Sign in to submit a support request.',401);

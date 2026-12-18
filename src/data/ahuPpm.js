@@ -1,3 +1,4 @@
+import {ahuAccessLabel,ahuReportTitle} from './ahuPpmWording.js';
 import {ahuDescription,sectionWording} from './templateWording.js';
 import {ahuPhotoSections,ahuSectionComment,hasAfterPhotoNotes,strainerPhotos} from './ahuPhotoLayout.js';
 import {isDisplayableImage} from '../utils/mediaUrls.js';
@@ -12,6 +13,7 @@ const check = (id,label,extra={}) => field(id,label,'radio',{options:yesNo,...ex
 const photo = (id,label) => field(id,label,'photo',{multiple:true});
 const date = (id,label) => field(id,label,'datetime-local');
 const section = (id,title,sourcePages,blocks,description='') => ({id:`ahu-section-${id}`,title,sourcePages,description,blocks});
+// The v2 stock upgrade compares this transcription exactly. Current labels come from ahuPpmWording.
 export const ahuPpmV2Sections = [
  section('details','Inspection details','2–3',[
   text('site','Site'),text('unit','Air Handling Unit'),text('age','Air handling unit age'),text('served','Area served'),text('plant-room','Plant room/area'),date('ppm-date','Date of PPM'),text('engineer','Engineers Name'),date('start','Engineer Start Date and Time'),photo('label','AHU Label')]),
@@ -65,7 +67,7 @@ export function isAhuNotAccessible(block,answers) {
 // The photo array stays under its original ID. Keep notes when access changes.
 export const ahuPhotoNoteKey = block => ahuAccessKey(block) ? `${block.id}:notes` : null;
 export function ahuPhotoResponse(block,answers={}) {
- if(isAhuNotAccessible(block,answers))return 'Not Accessible';
+ if(isAhuNotAccessible(block,answers))return ahuAccessLabel;
  const key=ahuPhotoNoteKey(block);
  return key && typeof answers[key]==='string' ? answers[key] : '';
 }
@@ -104,5 +106,5 @@ export function ahuReportHtml(r,esc) {
  }
  return `<tr><th>${esc(b.label)}</th><td>${b.type==='signature'&&isAhuImage(v)?image(v,'signature'):esc(v||'—')}</td></tr>`;
  }).join('')}</tbody></table></section>`).join('');
- return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(r.title||'AHU PPM')}</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font:11pt Arial,sans-serif;color:#27343a;margin:0}.cover{height:250mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;break-after:page}.logo{width:190px;max-width:70%;margin-bottom:30px}h1{font-size:24pt;margin:0 0 12px;color:#14738f}.cover p{margin:5px 0}h2{font-size:12pt;background:#34454d;color:white;padding:8px 10px;margin:15px 0 0;break-after:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:7px;border:1px solid #dce2e5;overflow-wrap:anywhere;white-space:pre-wrap}th{font-weight:normal;width:43%;background:#f5f7f8}tr{break-inside:avoid}.photo{display:block;max-width:100%;max-height:112mm;object-fit:contain}.signature{max-width:100%;max-height:30mm}.guidance{font-style:italic;font-size:10pt;margin:6px 0} </style></head><body><div class="cover"><img class="logo" src="${typeof location!=='undefined'?esc(location.origin):''}/jag-logo.png" alt="JAG"><h1>AHU PPM</h1><p>${esc(a['ahu-unit']||'—')}</p><p>${esc(a['ahu-site']||r.projectId?.name||'—')}</p><p>${esc(r.building?.name||'')}</p><p>${esc(a['ahu-ppm-date']||r.inspectionDate||'—')}</p><p>Record ${esc(r._id||'')}</p></div>${rows}${r.notes?`<h2>Additional inspection notes</h2><p>${esc(r.notes)}</p>`:''}</body></html>`;
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(r.title||'AHU PPM')}</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font:11pt Arial,sans-serif;color:#27343a;margin:0}.cover{height:250mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;break-after:page}.logo{width:190px;max-width:70%;margin-bottom:30px}h1{font-size:24pt;margin:0 0 12px;color:#14738f}.cover p{margin:5px 0}h2{font-size:12pt;background:#34454d;color:white;padding:8px 10px;margin:15px 0 0;break-after:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:7px;border:1px solid #dce2e5;overflow-wrap:anywhere;white-space:pre-wrap}th{font-weight:normal;width:43%;background:#f5f7f8}tr{break-inside:avoid}.photo{display:block;max-width:100%;max-height:112mm;object-fit:contain}.signature{max-width:100%;max-height:30mm}.guidance{font-style:italic;font-size:10pt;margin:6px 0} </style></head><body><div class="cover"><img class="logo" src="${typeof location!=='undefined'?esc(location.origin):''}/jag-logo.png" alt="JAG"><h1>${esc(ahuReportTitle)}</h1><p>${esc(a['ahu-unit']||'—')}</p><p>${esc(a['ahu-site']||r.projectId?.name||'—')}</p><p>${esc(r.building?.name||'')}</p><p>${esc(a['ahu-ppm-date']||r.inspectionDate||'—')}</p><p>Record ${esc(r._id||'')}</p></div>${rows}${r.notes?`<h2>Additional inspection notes</h2><p>${esc(r.notes)}</p>`:''}</body></html>`;
 }

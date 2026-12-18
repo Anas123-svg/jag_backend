@@ -107,3 +107,33 @@ test('project-only and unassigned visits choose location and template at start',
  const rows=(await rpc('schedules',['jag'])).data.data;assert.equal(rows.find(x=>x._id===a._id).projectId._id,p._id);assert.equal(rows.find(x=>x._id===a._id).inspectionId,started.data.data._id);
  const repeat=await rpc('startScheduledInspection',['jag',a._id]);assert.equal(repeat.data.data._id,started.data.data._id);
 });
+
+test('project clients are name and email contacts only, with independent partial updates',async t=>{
+ const {rpc}=await start(t);
+ const existingMembers=(await rpc('members',['jag'])).data.data;
+ const clients=[{name:' Lee Park ',email:' LEE@example.test ',role:'admin',phone:'123'},
+   {name:'Sam McKay',email:'sam+sites@example.test'}];
+ const result=await rpc('createProject',['jag',{name:'QA client list',clientName:'Example Trust',siteContact:'Facilities',clients}]);
+ assert.equal(result.status,200);
+ const p=result.data.data;
+ assert.deepEqual(p.clients,[{name:'Lee Park',email:'lee@example.test'},clients[1]]);
+ const update=values=>rpc('updateProject',['jag',p._id,values]);
+ const find=async()=> (await rpc('projects',['jag'])).data.data.find(row=>row._id===p._id);
+ for(const invalid of [null,'invalid',[null],[{name:'Missing email'}],[{name:' ',email:'r@example.test'}],
+  [{name:'Malformed',email:'one,two@example.test'}],
+  [{name:'Test',email:'bad@address'}],[...clients,{name:'Duplicate',email:'lee@example.test'}]]){
+  assert.equal((await update({clients:invalid})).status,400);
+ }
+ assert.deepEqual((await find()).clients,p.clients);
+ assert.deepEqual((await update({status:'active'})).data.data.clients,p.clients);
+ const before=await find();
+ const saved=await update({clients:[clients[1]],expectedUpdatedAt:before.updatedAt});
+ assert.deepEqual(saved.data.data.clients,[clients[1]]);
+ assert.equal(saved.data.data.siteContact,'Facilities');
+ assert.equal(saved.data.data.clientName,'Example Trust');
+ assert.notEqual((await update({clients:[],expectedUpdatedAt:'old'})).status,200);
+ assert.deepEqual((await find()).clients,[clients[1]]);
+ assert.equal((await update({clients:[]})).status,200);
+ assert.deepEqual((await find()).clients,[]);
+ assert.deepEqual((await rpc('members',['jag'])).data.data,existingMembers);
+});

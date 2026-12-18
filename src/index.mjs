@@ -1,7 +1,7 @@
 import {connectMongo} from './mongo-store.mjs';
 import {createJagServer} from './http.mjs';
 import {createAuth} from './auth.mjs';
-import {createInviteMailer,createHelpDeskMailer} from './mail.mjs';
+import {createInviteMailer,createHelpDeskMailer,createReportMailer} from './mail.mjs';
 import {helpDeskRecipient} from './smtp-settings.mjs';
 import {serverSettings} from './config.mjs';
 import {classifyMongoError} from './mongo-connection.mjs';
@@ -13,10 +13,15 @@ async function shutdown(){
 }
 try{
  const {host,port,production,loginUrl}=serverSettings();
- store=await connectMongo();
+ const existingOnly=process.argv.includes('--existing-workspace');
+ if(existingOnly&&!['127.0.0.1','localhost','::1'].includes(host))throw Error('Use a loopback host for an existing development workspace.');
+ store=await connectMongo({existingOnly});
  const auth=createAuth({store,sendInvite:createInviteMailer(),loginUrl,production});
- await store.initialize();await auth.bootstrap({email:process.env.JAG_ADMIN_EMAIL,password:process.env.JAG_ADMIN_PASSWORD,name:process.env.JAG_ADMIN_NAME||'JAG Administrator'});
- server=createJagServer({store,auth,sendHelpDesk:createHelpDeskMailer(),helpDeskTo:helpDeskRecipient()});
+ if(!existingOnly){
+  await store.initialize();
+  await auth.bootstrap({email:process.env.JAG_ADMIN_EMAIL,password:process.env.JAG_ADMIN_PASSWORD,name:process.env.JAG_ADMIN_NAME||'JAG Administrator'});
+ }
+ server=createJagServer({store,auth,sendReport:createReportMailer(),sendHelpDesk:createHelpDeskMailer(),helpDeskTo:helpDeskRecipient()});
  server.requestTimeout=180000;server.headersTimeout=30000;server.keepAliveTimeout=5000;
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,()=>{server.removeListener('error',reject);resolve();});});
  console.log(`JAG standalone API listening on ${host}:${port} (${production?'production':'development'})`);

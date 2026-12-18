@@ -74,7 +74,7 @@ test('a v3 template with the earlier louvre move upgrades once and keeps saved i
   assert.deepEqual(template(migrated),current);
   assert.deepEqual(template(migrateWorkspace(migrated)),current);
   assert.deepEqual(migrated.inspections,state.inspections);
-  assert.match(ahuReportHtml(migrated.inspections[0],String),/After-clean photo notes[\s\S]*Existing photo notes[\s\S]*Strainers/);
+  assert.match(ahuReportHtml(migrated.inspections[0],String),/Notes on photos after cleaning[\s\S]*Existing photo notes[\s\S]*Strainers/);
   const strainers=current.sections.find(s=>s.id==='ahu-section-strainers');
   const photos=strainers.blocks.filter(b=>b.type==='photo');
   assert.equal(photos.length,4);
@@ -88,12 +88,12 @@ test('heater photo wording is corrected without changing the saved inspection or
   const heater=sections=>sections.flatMap(s=>s.blocks).find(b=>b.id==='ahu-heater-down-before');
   const sections=template(state).sections;
   const row=heater(sections);
-  assert.equal(row.label,'Heater Battery down stream before clean.');
+  assert.equal(row.label,'Heater battery downstream before cleaning');
   row.label='Heater Battery down steam before clean.';
-  assert.equal(heater(template(migrateWorkspace(state)).sections).label,'Heater Battery down stream before clean.');
+  assert.equal(heater(template(migrateWorkspace(state)).sections).label,'Heater battery downstream before cleaning');
   const answers=ahuAnswerChange({},ahuAccessKey(row),true);
   assert.equal(ahuProgress(sections,answers).completed,1);
-  assert.match(ahuReportHtml({templateSnapshot:sections,answers},String),/Heater Battery down stream before clean\.<\/th><td>Not Accessible/);
+  assert.match(ahuReportHtml({templateSnapshot:sections,answers},String),/Heater battery downstream before cleaning<\/th><td>Not accessible/);
   assert.equal(row.label,'Heater Battery down steam before clean.');
   row.label='Site specific heater access';
   assert.equal(heater(template(migrateWorkspace(state)).sections).label,row.label);

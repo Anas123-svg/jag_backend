@@ -27,6 +27,11 @@ export function createInviteMailer(env=process.env,{transportFactory=defaultTran
  const client=createSmtpClient(env,transportFactory);
  return async ({name,email,password,loginUrl})=>client.send({to:{name,address:email},subject:'Your JAG workspace access',text:`Hello ${name},\n\nYou have been invited to the JAG Mechanical Building Services workspace.\n\nSign in: ${loginUrl}\nEmail: ${email}\nTemporary password: ${password}\n\nSign in with your email and temporary password within 7 days. You will be asked to choose a new password before accessing the workspace. Do not share these credentials.\n\nJAG · Xoftics`},email);
 }
+export function createReportMailer(env=process.env,{transportFactory=defaultTransport}={}){
+ try{smtpSettings(env);}catch{return null;}
+ const client=createSmtpClient(env,transportFactory);
+ return message=>client.send({...message,to:{address:message.to}},message.to);
+}
 export function createHelpDeskMailer(env=process.env,{transportFactory=defaultTransport}={}){
  const client=createSmtpClient(env,transportFactory);
  const send=async message=>client.send(message,message.to);

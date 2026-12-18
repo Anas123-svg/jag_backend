@@ -1,4 +1,5 @@
 import {installGoshAhuRegister} from '../data/goshAhuRegister.js';
+import {isMailbox} from '../smtp-settings.mjs';
 import {ahuAssetDefaults,validateAhuTarget} from '../data/ahuAssets.js';
 import {isFcuInspection,fcuCheckCount} from '../data/fcuInspection.js';
 import {isAhuChecklist,checklistProgress} from '../data/ahuChecklist.js';
@@ -51,8 +52,15 @@ function project(s,p){
  const historicalBuildings=archived.filter(b=>b.registerCleared).map(({_id,name,projectId})=>({_id,name,projectId,isArchived:true}));
  return {...p,buildings:buildingsFor(s,p._id),archivedBuildings:archived.filter(b=>!b.registerCleared),historicalBuildings,managerId:who(s,p.managerId)||p.managerId};
 }
-const inspection=(s,r)=>({...r,building:s.buildings.find(b=>b._id===r.buildingId)||null,asset:s.assets.find(a=>a._id===r.assetId)||null,templateId:s.templates.find(t=>t._id===r.templateId)||{name:r.title,sections:r.templateSnapshot},projectId:s.projects.find(p=>p._id===r.projectId)||null,assignedTo:who(s,r.assignedTo)});
-const schedule=(s,r)=>({...r,building:s.buildings.find(b=>b._id===r.buildingId)||null,projectId:s.projects.find(p=>p._id===r.projectId)||null,templateId:s.templates.find(t=>t._id===r.templateId)?(({_id,name,type,inspectionKind})=>({_id,name,type,inspectionKind}))(s.templates.find(t=>t._id===r.templateId)):null,assignedTo:who(s,r.assignedTo),inspectionId:r.inspectionId||null});
+// Leave the project address book out of inspection and visit records.
+function projectReference(s,key){
+ const project=s.projects.find(p=>p._id===key);
+ if(!project)return null;
+ const {clients,...reference}=project;
+ return reference;
+}
+const inspection=(s,r)=>({...r,building:s.buildings.find(b=>b._id===r.buildingId)||null,asset:s.assets.find(a=>a._id===r.assetId)||null,templateId:s.templates.find(t=>t._id===r.templateId)||{name:r.title,sections:r.templateSnapshot},projectId:projectReference(s,r.projectId),assignedTo:who(s,r.assignedTo)});
+const schedule=(s,r)=>({...r,building:s.buildings.find(b=>b._id===r.buildingId)||null,projectId:projectReference(s,r.projectId),templateId:s.templates.find(t=>t._id===r.templateId)?(({_id,name,type,inspectionKind})=>({_id,name,type,inspectionKind}))(s.templates.find(t=>t._id===r.templateId)):null,assignedTo:who(s,r.assignedTo),inspectionId:r.inspectionId||null});
 const londonDay=value=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
 const scheduleState=(status,linked)=>linked?(status==='completed'||status==='recorded'?'completed':'in_progress'):status==='cancelled'||status==='canceled'?'cancelled':status==='completed'?'completed':'planned';
 function scheduleFields(s,d,old={}){
@@ -113,8 +121,23 @@ function buildingFields(s,p,d,k){
  if(d.floors!==undefined&&d.floors!==''&&(!Number.isSafeInteger(Number(d.floors))||Number(d.floors)<0))throw Error('Floors must be a non-negative whole number.');
  return {...d,name,reference};
 }
+function projectClients(clients){
+ if(!Array.isArray(clients))throw Error('Provide a list of project clients.');
+ const seen=new Set();
+ return clients.map(client=>{
+  const name=typeof client?.name==='string'?client.name.trim():'';
+  const email=typeof client?.email==='string'?client.email.trim().toLowerCase():'';
+  if(!name)throw Error('Enter the client’s name.');
+  if(!isMailbox(email))throw Error('Enter a valid email address.');
+  if(seen.has(email))throw Error('This email is already on the project.');
+  seen.add(email);
+  // A client is a project contact only. Never persist membership or invitation fields.
+  return {name,email};
+ });
+}
 function projectFields(s,d,k){
  const existing=k?find(s.projects,k):{};const values={...d};
+ if('clients' in d)values.clients=projectClients(d.clients);
  if('name' in d||!k){values.name=String(d.name||'').trim();if(!values.name)throw Error('Project name is required.');}
  if('code' in d){values.code=String(d.code||'').trim();if(values.code&&s.projects.some(p=>p._id!==k&&String(p.code||'').trim().toLowerCase()===values.code.toLowerCase()))throw Error('Project reference already exists.');}
  if('status' in d&&!['planning','active','on_hold','completed','archived'].includes(d.status))throw Error('Invalid project status.');

@@ -15,25 +15,30 @@ function doc(row,position){
  if(BSON.calculateObjectSize(d)>15*1024*1024)throw Object.assign(Error('A record exceeds the 15 MiB evidence limit. Reduce photo sizes or the number of photos and retry.'),{httpStatus:413});
  return d;
 }
-export async function connectMongo({uri,dbName,env=process.env,logger=console}={}){
+export async function connectMongo({uri,dbName,env=process.env,logger=console,existingOnly=false}={}){
  const settings=mongoSettings({...env,...(uri?{MONGODB_URI:uri}:{}),...(dbName?{MONGODB_DB:dbName}:{})});
  const client=await connectWithDnsFallback({settings,env,logger,createClient:(uri,options)=>new MongoClient(uri,options)});
  try{
   const db=client.db(settings.dbName);const hello=await db.admin().command({hello:1});
   if(!hello.setName&&hello.msg!=='isdbgrid')throw Error('MongoDB transactions require a replica set or Atlas. Use the supplied compose.yaml.');
-  for(const name of [META,'offline_mutation_receipts',...collections])try{await db.createCollection(name);}catch(e){if(e.code!==48)throw e;}
-  // These indexes match the scoped queries and stable register order. Creation is idempotent.
-  await Promise.all(collections.map(name=>db.collection(name).createIndex({position:1,_id:1},{name:'register_order'})));
-  await Promise.all([
-   db.collection('buildings').createIndex({'value.projectId':1,position:1,_id:1},{name:'project_buildings'}),
-   db.collection('assets').createIndex({'value.projectId':1,'value.buildingId':1,position:1,_id:1},{name:'building_assets'}),
-   db.collection('members').createIndex({'value.userId._id':1,position:1,_id:1},{name:'member_user'}),
-   db.collection('schedules').createIndex({'value.inspectionId':1,position:1,_id:1},{name:'schedule_inspection'}),
-   db.collection('schedules').createIndex({'value.projectId':1,'value.buildingId':1,'value.plannedAt':1},{name:'schedule_location_date'}),
-   db.collection('schedules').createIndex({'value.assignedTo':1,'value.plannedAt':1},{name:'schedule_assignee_date'})
-  ]);
   const meta=db.collection(META);const receipts=db.collection('offline_mutation_receipts');
-  await receipts.createIndex({createdAt:1},{expireAfterSeconds:90*24*60*60,name:'offline_receipt_expiry'});
+  if(existingOnly){
+   // Local development can use an initialized workspace without changing it at startup.
+   if(!await meta.findOne({_id:KEY},{projection:{_id:1}}))throw Error('The configured JAG workspace has not been initialized.');
+  }else{
+   for(const name of [META,'offline_mutation_receipts',...collections])try{await db.createCollection(name);}catch(e){if(e.code!==48)throw e;}
+   // These indexes match the scoped queries and stable register order. Creation is idempotent.
+   await Promise.all(collections.map(name=>db.collection(name).createIndex({position:1,_id:1},{name:'register_order'})));
+   await Promise.all([
+    db.collection('buildings').createIndex({'value.projectId':1,position:1,_id:1},{name:'project_buildings'}),
+    db.collection('assets').createIndex({'value.projectId':1,'value.buildingId':1,position:1,_id:1},{name:'building_assets'}),
+    db.collection('members').createIndex({'value.userId._id':1,position:1,_id:1},{name:'member_user'}),
+    db.collection('schedules').createIndex({'value.inspectionId':1,position:1,_id:1},{name:'schedule_inspection'}),
+    db.collection('schedules').createIndex({'value.projectId':1,'value.buildingId':1,'value.plannedAt':1},{name:'schedule_location_date'}),
+    db.collection('schedules').createIndex({'value.assignedTo':1,'value.plannedAt':1},{name:'schedule_assignee_date'})
+   ]);
+   await receipts.createIndex({createdAt:1},{expireAfterSeconds:90*24*60*60,name:'offline_receipt_expiry'});
+  }
   async function transaction(fn){return client.withSession(session=>session.withTransaction(()=>fn(session),txOptions));}
   // A scope is an internal map of collection -> query options. Missing collections
   // are never read, nor written back. Full reads remain available for backups/migrations.
@@ -78,6 +83,7 @@ export async function connectMongo({uri,dbName,env=process.env,logger=console}={
    return split(next);
   }
   async function initialize(backup){
+   if(existingOnly)throw Error('Workspace initialization is disabled on this connection.');
    // All initialization and imports are atomic. An import never overwrites an existing database.
    for(let attempt=0;attempt<3;attempt++){
     try{return await transaction(async session=>{

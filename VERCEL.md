@@ -16,7 +16,7 @@ Copy existing values from the local backend environment via the dashboard (do no
 ## Verify
 
 1. Open the backend domain `/` for service identification.
-2. Open `/api/live` for process liveness; neither root nor live touches MongoDB.
+2. Open `/api/live` to check the deployed API without touching MongoDB. Confirm `features.projectClients` is `true`. A response with only `{"ok":true}` comes from an older build and does not confirm support for saving project clients.
 3. Open `/api/health` for database readiness (initializes database and first admin if required). Expected HTTP 200: `{"ok":true,"database":"mongodb"}`.
 4. If HTTP 503, inspect `code` and Vercel runtime logs. CONFIG: verify environment; DNS: Atlas connection string/DNS; TLS/NETWORK: Atlas access list, cluster status and outbound access; AUTH: database user/permissions; BOOTSTRAP: initialization and first admin. If a platform 500 remains, check runtime logs for module loading, build settings or uncaught errors.
 5. Set frontend `NEXT_PUBLIC_JAG_API_URL=https://your-backend.vercel.app/api` and redeploy frontend if needed.

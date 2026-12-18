@@ -8,10 +8,10 @@ const photoPairs = new Map([
 ]);
 
 export const strainerPhotos = [
-  ['chilled-water-before','Chilled water strainer before clean'],
-  ['chilled-water-after','Chilled water strainer after clean'],
-  ['heat-before','Heat strainer before clean'],
-  ['heat-after','Heat strainer after clean'],
+  ['chilled-water-before','Chilled water strainer before cleaning'],
+  ['chilled-water-after','Chilled water strainer after cleaning'],
+  ['heat-before','Heat strainer before cleaning'],
+  ['heat-after','Heat strainer after cleaning'],
 ].map(([name,label]) => ({id:`ahu-strainer-${name}`,label,type:'photo',required:false,multiple:true}));
 
 export const ahuSectionComment = id => ({id:`${id}-comments`,label:'Section comments',type:'textarea',required:false,sectionComment:true});
@@ -26,10 +26,10 @@ export function ahuPhotoSections(sections, keepAfterNotes = false) {
   const id = 'ahu-section-strainers';
   // An offline creation can sync after the server has adopted the new template.
   if (!after && keepAfterNotes) {
-    const notes = {id:'ahu-section-after',title:'After-clean photo notes',blocks:[ahuSectionComment('ahu-section-after')]};
+    const notes = {id:'ahu-section-after',title:'Notes on photos after cleaning',blocks:[ahuSectionComment('ahu-section-after')]};
     return sections.flatMap(s => s?.id === id ? [notes,s] : [s]);
   }
-  if (after?.title !== 'After Photos' || !Array.isArray(after.blocks) || sections.some(s => s?.id === id)) return sections;
+  if (!['After Photos','Photos after cleaning'].includes(after?.title) || !Array.isArray(after.blocks) || sections.some(s => s?.id === id)) return sections;
 
   const photos = after.blocks.filter(b => b?.id !== oldComment);
   const remaining = new Map(photos.map(b => [b?.id,b]));
@@ -49,6 +49,6 @@ export function ahuPhotoSections(sections, keepAfterNotes = false) {
   if (remaining.size) return sections;
   const strainers = {id,title:'Strainers',description:'',sourcePages:'',
     blocks:[...strainerPhotos.map(b => ({...b})),ahuSectionComment(id)]};
-  const notes = {...after,title:'After-clean photo notes',blocks:after.blocks.filter(b => b.id === oldComment)};
+  const notes = {...after,title:'Notes on photos after cleaning',blocks:after.blocks.filter(b => b.id === oldComment)};
   return paired.flatMap(s => s === after ? (keepAfterNotes ? [notes,strainers] : [strainers]) : [s]);
 }
