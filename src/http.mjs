@@ -49,8 +49,9 @@ const fields={
  scheduleCreate:[1,'clientRecordId title projectId buildingId templateId assignedTo plannedAt status notes'],scheduleUpdate:[2,'title projectId buildingId templateId assignedTo plannedAt status notes expectedUpdatedAt'],
  updateLocalSettings:[0,'clientName contactEmail phone notifications']
 };
-// Let deployments verify client support without a login or a project write.
+// Verify deployed API capabilities without a login or a project write.
 export const liveStatus={ok:true,features:{
+ ahuPpmFilterLayout:true,
  projectClients:['createProject','updateProject'].every(name=>fields[name][1].split(' ').includes('clients')),
 }};
 function sanitize(name,args){

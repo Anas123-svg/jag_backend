@@ -4,8 +4,63 @@ import {once} from 'node:events';
 import {createJagServer} from '../src/http.mjs';
 import {makeLocalSeed,migrateWorkspace} from '../src/api/workspaceService.js';
 import {fcuTemplate,fcuReportHtml} from '../src/data/fcuInspection.js';
+import {ahuPpmSections,ahuPpmV2Sections} from '../src/data/ahuPpm.js';
+import {ahuSectionComment,ahuPhotoSections} from '../src/data/ahuPhotoLayout.js';
 function memoryStore(){let state=makeLocalSeed();let queue=Promise.resolve();return {read:async fn=>structuredClone(fn(state)),mutate:fn=>{const run=queue.catch(()=>{}).then(()=>{const draft=structuredClone(state);const result=fn(draft);state=draft;return structuredClone(result);});queue=run;return run;},ping:async()=>({ok:1})};}
 async function start(t,options={}){const server=createJagServer({store:memoryStore(),...options});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>server.close(resolve)));const base=`http://127.0.0.1:${server.address().port}/api`;const rpc=async(name,args,headers={})=>{const r=await fetch(`${base}/v1/workspace/${name}`,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify({args})});return {status:r.status,data:await r.json()};};return {base,rpc};}
+test('installed clients receive current AHU sections when reading saved inspections without changing the archive',async t=>{
+ const state=makeLocalSeed();
+ const template=state.templates.find(t=>t._id==='jag-ahu-ppm');
+ const building=state.buildings.find(b=>!b.isArchived);
+ const old=structuredClone(ahuPpmV2Sections);
+ for(const s of old){
+   const signature=s.blocks.findIndex(b=>b.type==='signature');
+   s.blocks.splice(signature<0?s.blocks.length:signature,0,ahuSectionComment(s.id));
+ }
+ const restart=old.find(s=>s.id==='ahu-section-restart');
+ const paired=ahuPhotoSections(old.filter(s=>s!==restart));
+ paired.splice(-1,0,restart);
+ template.sections=old;
+ const photo='https://res.cloudinary.com/jag-qa/image/upload/v1/inspection.jpg';
+ const answers={'ahu-primary-restart':'82 Pa','ahu-primary-restart-gauge':[photo],
+   'ahu-secondary-restart':'62 Pa','ahu-secondary-restart:color':'orange',
+   'ahu-section-restart-comments':'Gauge checked','ahu-section-after-comments:question:photos':[photo],
+   'ahu-section-assessment-comments':'Signed off'};
+ state.inspections=[old,paired,ahuPpmSections].map((sections,i)=>({
+   _id:'saved-'+i,templateId:template._id,templateVersion:3,version:7,
+   templateReportSnapshot:template.reportConfig,templateSnapshot:sections,answers,
+   projectId:building.projectId,buildingId:building._id,status:['completed','in_progress','draft'][i]
+ }));
+ const original=structuredClone(state);
+ const {base,rpc}=await start(t,{store:{read:async fn=>fn(state)}});
+ assert.equal((await (await fetch(base+'/live')).json()).features.ahuPpmFilterLayout,true);
+ const read=async(name,...args)=>{
+   const response=await rpc(name,['jag',...args]);
+   assert.equal(response.status,200,name);
+   return response.data.data;
+ };
+ const headings=ahuPpmSections.map(s=>s.title);
+ assert.deepEqual((await read('getTemplate',template._id)).sections,ahuPpmSections);
+ assert.deepEqual((await read('assignedTemplates')).find(s=>s._id===template._id).sections,ahuPpmSections);
+ const list=await read('inspections');
+ for(const row of state.inspections){
+   const result=await read('getInspection',row._id);
+   assert.deepEqual(result,list.find(x=>x._id===row._id));
+   assert.deepEqual(result.templateId.sections,ahuPpmSections);
+   assert.deepEqual(result.templateSnapshot.map(s=>s.title),headings);
+   for(const id of ['ahu-section-prefilters','ahu-section-secondary']){
+     assert.deepEqual(result.templateSnapshot.find(s=>s.id===id),ahuPpmSections.find(s=>s.id===id));
+   }
+   const ids=result.templateSnapshot.at(-1).blocks.map(b=>b.id);
+   for(const id of ['ahu-section-restart-comments','ahu-section-after-comments','ahu-section-assessment-comments'])
+     assert.equal(ids.filter(key=>key===id).length,1,id);
+   assert.deepEqual(result.answers,answers);
+   assert.equal(result.version,7);
+   assert.equal(result.status,row.status);
+ }
+ assert.deepEqual(state,original);
+});
+
 test('API serves original templates and persists FCU answers with conflict protection',async t=>{
  const {base,rpc}=await start(t);assert.equal((await fetch(`${base}/health`)).status,200);
  const projects=(await rpc('projects',['jag'])).data.data;assert.ok(projects.length);

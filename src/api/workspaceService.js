@@ -3,7 +3,7 @@ import {isMailbox} from '../smtp-settings.mjs';
 import {ahuAssetDefaults,validateAhuTarget} from '../data/ahuAssets.js';
 import {isFcuInspection,fcuCheckCount} from '../data/fcuInspection.js';
 import {isAhuChecklist,checklistProgress} from '../data/ahuChecklist.js';
-import {isAhuPpm,AHU_PPM_LAYOUT} from '../data/ahuPpm.js';
+import {isAhuPpm,AHU_PPM_LAYOUT,ahuSectionsForClient} from '../data/ahuPpm.js';
 import {buildingsFor,migrateBuildings,requireBuilding} from '../data/buildings.js';
 import {GOSH_ID,installGoshBuildings} from '../data/goshBuildings.js';
 import {installGoshTmv,TMV_TYPE,templateMatches,tmvStarted} from '../data/tmvPpm.js';
@@ -59,7 +59,20 @@ function projectReference(s,key){
  const {clients,...reference}=project;
  return reference;
 }
-const inspection=(s,r)=>({...r,building:s.buildings.find(b=>b._id===r.buildingId)||null,asset:s.assets.find(a=>a._id===r.assetId)||null,templateId:s.templates.find(t=>t._id===r.templateId)||{name:r.title,sections:r.templateSnapshot},projectId:projectReference(s,r.projectId),assignedTo:who(s,r.assignedTo)});
+function clientTemplate(template){
+ if(!isAhuPpm(template?.reportConfig))return template;
+ const sections=ahuSectionsForClient(template.sections);
+ return sections===template.sections?template:{...template,sections};
+}
+function inspection(s,r){
+ // Only project the response. Never write the display layout over an audit snapshot.
+ const templateSnapshot=isAhuPpm(r.templateReportSnapshot)
+   ?ahuSectionsForClient(r.templateSnapshot,r.answers):r.templateSnapshot;
+ const template=clientTemplate(s.templates.find(t=>t._id===r.templateId));
+ return {...r,templateSnapshot,building:s.buildings.find(b=>b._id===r.buildingId)||null,
+  asset:s.assets.find(a=>a._id===r.assetId)||null,templateId:template||{name:r.title,sections:templateSnapshot},
+  projectId:projectReference(s,r.projectId),assignedTo:who(s,r.assignedTo)};
+}
 const schedule=(s,r)=>({...r,building:s.buildings.find(b=>b._id===r.buildingId)||null,projectId:projectReference(s,r.projectId),templateId:s.templates.find(t=>t._id===r.templateId)?(({_id,name,type,inspectionKind})=>({_id,name,type,inspectionKind}))(s.templates.find(t=>t._id===r.templateId)):null,assignedTo:who(s,r.assignedTo),inspectionId:r.inspectionId||null});
 const londonDay=value=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
 const scheduleState=(status,linked)=>linked?(status==='completed'||status==='recorded'?'completed':'in_progress'):status==='cancelled'||status==='canceled'?'cancelled':status==='completed'?'completed':'planned';
@@ -166,7 +179,7 @@ const workspaceAPI={
  createProject:(w,d)=>mutate(s=>wrap(project(s,add(s.projects,projectFields(s,d)))),scope('projects','buildings','members')),updateProject:(w,k,d)=>mutate(s=>wrap(project(s,patch(s.projects,k,projectFields(s,d,k)))),scope('projects','buildings','members')),
  members:()=>read(s=>wrap(s.members.filter(m=>!m.removedAt).map(m=>({...m,invitationStatus:m.invitationStatus||((s.authAccounts||[]).some(a=>a.userId===m.userId._id)?'activated':'not_invited')}))),scope('members')),inviteClientTeammate:(w,d)=>mutate(s=>{if(s.members.some(m=>m.userId.email===d.email))throw new Error('This email is already listed.');const uid=id();s.members.push({_id:id(),role:'client_member',teamOwnerId:person.id,isActive:true,userId:{_id:uid,id:uid,name:d.name,email:d.email,isActive:true,accountType:'client'}});return {name:d.name,email:d.email};}),updateClientTeammate:(w,k,active)=>mutate(s=>{const m=s.members.find(m=>m.userId._id===k);if(!m)throw new Error('Member not found.');m.isActive=active;return wrap(m);}),deleteClientTeammate:(w,k)=>mutate(s=>{s.members=s.members.filter(m=>m.userId._id!==k);return wrap(null);}),
  templateCatalog:()=>read(s=>wrap(s.templates.map(catalogTemplate)),scope('templates')),
- assignedTemplates:()=>read(s=>wrap(s.templates),scope('templates')),getTemplate:(w,k)=>read(s=>wrap(find(s.templates,k)),{templates:one(k)}),updateTemplate:(w,k,d)=>mutate(s=>{const t=find(s.templates,k);if(!t.canEdit)throw Error('This template is read-only.');return wrap(patch(s.templates,k,d));},{templates:one(k)}),
+ assignedTemplates:()=>read(s=>wrap(s.templates.map(clientTemplate)),scope('templates')),getTemplate:(w,k)=>read(s=>wrap(clientTemplate(find(s.templates,k))),{templates:one(k)}),updateTemplate:(w,k,d)=>mutate(s=>{const t=find(s.templates,k);if(!t.canEdit)throw Error('This template is read-only.');return wrap(patch(s.templates,k,d));},{templates:one(k)}),
  inspectionOverview:()=>read(s=>({data:overviewRecords(s),actions:correctiveActions(s)}),{...slimRelated,inspections:{aggregate:summaryProjection}}),
  inspections:()=>read(s=>wrap(s.inspections.map(r=>inspection(s,r))),scope('inspections','buildings','assets','templates','projects','members')),getInspection:(w,k)=>read(s=>wrap(inspection(s,find(s.inspections,k))),inspectionScope(k)),createInspection:(w,d)=>mutate(s=>{const r=newInspection(s,d,person);s.inspections.push(r);return wrap(inspection(s,r));},{inspections:{appendOnly:true},projects:one(d.projectId),buildings:one(d.buildingId),assets:one(d.assetId||''),templates:one(d.templateId),members:{filter:{'value.userId._id':d.assignedTo||person.id}}}),updateInspection:(w,k,d)=>mutate(s=>{const existing=find(s.inspections,k);validateAhuDatePhotos(existing.templateReportSnapshot,existing.templateSnapshot,d.answers,existing.answers);const {projectId,buildingId,assetId,templateId,templateSnapshot,templateReportSnapshot,templateVersion,tmvSnapshot,inspectionKind,...changes}=d;const r=patch(s.inspections,k,changes);Object.assign(r,calculate(r));for(const a of s.schedules)syncSchedule(a,r);return wrap(inspection(s,r));},{...inspectionScope(k,d.assignedTo),schedules:{filter:{'value.inspectionId':k}}}),deleteInspection:(w,k,v)=>mutate(s=>{const r=find(s.inspections,k);if(v!=null&&r.version!==v)throw new Error('This inspection changed. Reopen before deleting.');remove(s.inspections,k);for(const a of s.schedules)if(a.inspectionId===k){a.inspectionId=null;a.status='planned';a.updatedAt=now();}return wrap(null);},{inspections:{...one(k),allowDelete:true},schedules:{filter:{'value.inspectionId':k}}}),
  schedules:()=>read(s=>wrap(s.schedules.map(r=>schedule(s,r)).sort((a,b)=>String(a.plannedAt).localeCompare(String(b.plannedAt)))),{schedules:{},buildings:fields('_id','name'),projects:fields('_id','name'),templates:fields('_id','name','type','inspectionKind'),members:{}}),

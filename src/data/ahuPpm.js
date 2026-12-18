@@ -79,6 +79,18 @@ export function ahuAnswerChange(answers,key,value) {
  return next;
 }
 export const isAhuPpm = config => config?.layout === AHU_PPM_LAYOUT;
+// Older installed apps render the snapshot received from the API verbatim.
+// Comments are virtual on v2 templates. On v3, an offline save can carry
+// observations from a section retired before the inspection reached the API.
+export function ahuSectionsForClient(sections,answers) {
+ if(!Array.isArray(sections))return sections;
+ const after=hasAfterPhotoNotes(answers),restart=hasRestartNotes(answers);
+ if(!after&&!restart&&!sections.some(s=>s?.id==='ahu-section-restart'||s?.id==='ahu-section-after'))return sections;
+ // An invalid historic entry must not prevent the rest of the register from loading.
+ if(sections.some(s=>!Array.isArray(s?.blocks)||s.blocks.some(b=>!b?.id)))return sections;
+ const comments=sections.some(s=>s.blocks.some(b=>b.id===s.id+'-comments'));
+ return ahuPhotoSections(sections,comments&&after,comments&&restart).map(sectionWording);
+}
 export const isAhuImage = v => isDisplayableImage(v);
 // Older records may have a single URL. Photo fields and question evidence
 // have distinct answer keys, including for comments from retired sections.
