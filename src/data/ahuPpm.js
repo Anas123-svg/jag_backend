@@ -1,6 +1,6 @@
 import {ahuAccessLabel,ahuReportTitle} from './ahuPpmWording.js';
 import {ahuDescription,sectionWording} from './templateWording.js';
-import {ahuPhotoSections,ahuSectionComment,hasAfterPhotoNotes,strainerPhotos} from './ahuPhotoLayout.js';
+import {ahuPhotoSections,ahuSectionComment,hasAfterPhotoNotes,hasRestartNotes,strainerPhotos} from './ahuPhotoLayout.js';
 import {isDisplayableImage} from '../utils/mediaUrls.js';
 // Transcribed from scan0003.pdf (odd pages) and scan0004.pdf (even pages,
 // reverse order). Page 34 was not supplied. Do not invent its questions.
@@ -39,8 +39,8 @@ export const ahuPpmV2Sections = [
 ];
 // Stable per-section IDs also allow existing v2 inspections to record comments
 // without overwriting their saved template snapshots or original Notes fields.
-export function withAhuSectionComments(sections=[],keepAfterNotes=false) {
- return ahuPhotoSections(sections,keepAfterNotes).map(section=>{
+export function withAhuSectionComments(sections=[],keepAfterNotes=false,keepRestartNotes=false) {
+ return ahuPhotoSections(sections,keepAfterNotes,keepRestartNotes).map(section=>{
   const s=sectionWording(section);
   const blocks=s.blocks||[], comment=ahuSectionComment(s.id);
   if(blocks.some(b=>b.id===comment.id)) return s;
@@ -91,7 +91,7 @@ export function ahuProgress(sections,answers={}) {
 // Each photo is its own table row. This lets print pagination break between
 // photos rather than cutting off a large group of images across A4 pages.
 export function ahuReportHtml(r,esc) {
- const a=r.answers||{}, sections=withAhuSectionComments(r.templateSnapshot||[],hasAfterPhotoNotes(a));
+ const a=r.answers||{}, sections=withAhuSectionComments(r.templateSnapshot||[],hasAfterPhotoNotes(a),hasRestartNotes(a));
  const image=(src,cls='')=>`<img class="${cls}" src="${esc(src)}" alt="Inspection evidence">`;
  const rows=sections.map(s=>`<section><h2>${esc(s.title)}</h2>${s.description?`<p class="guidance">${esc(s.description)}</p>`:''}<table><tbody>${(s.blocks||[]).map(b=>{
  const v=a[b.id];
