@@ -80,31 +80,31 @@ export function ahuAnswerChange(answers,key,value) {
 }
 export const isAhuPpm = config => config?.layout === AHU_PPM_LAYOUT;
 export const isAhuImage = v => isDisplayableImage(v);
+// Older records may have a single URL. Photo fields and question evidence
+// have distinct answer keys, including for comments from retired sections.
+function ahuQuestionPhotos(block,answers) {
+ if(['signature','date','datetime-local','datetime','time'].includes(block.type))return [];
+ const value=answers[block.type==='photo'?block.id:block.id+':question:photos'];
+ return (Array.isArray(value)?value:[value]).filter(isAhuImage);
+}
 export function ahuProgress(sections,answers={}) {
  const fields=ahuPhotoSections(sections||[]).flatMap(s=>s.blocks||[]).filter(b=>!b.sectionComment);
  const filled=b=>{
-  if(b.type==='photo')return ahuPhotoResponse(b,answers).trim()!==''||(Array.isArray(answers[b.id])&&answers[b.id].some(isAhuImage));
+  if(b.type==='photo')return ahuPhotoResponse(b,answers).trim()!==''||ahuQuestionPhotos(b,answers).length>0;
   return b.type==='signature'?isAhuImage(answers[b.id]):String(answers[b.id]??'').trim()!=='';
  };
  return {total:fields.length,completed:fields.filter(filled).length,firstMissing:fields.find(b=>!filled(b))?.id||''};
 }
-// Each photo is its own table row. This lets print pagination break between
-// photos rather than cutting off a large group of images across A4 pages.
+// Match the inspection form by keeping evidence in its response cell.
 export function ahuReportHtml(r,esc) {
  const a=r.answers||{}, sections=withAhuSectionComments(r.templateSnapshot||[],hasAfterPhotoNotes(a),hasRestartNotes(a));
  const image=(src,cls='')=>`<img class="${cls}" src="${esc(src)}" alt="Inspection evidence">`;
  const rows=sections.map(s=>`<section><h2>${esc(s.title)}</h2>${s.description?`<p class="guidance">${esc(s.description)}</p>`:''}<table><tbody>${(s.blocks||[]).map(b=>{
  const v=a[b.id];
- if(b.type==='photo') {
-   const pics=(Array.isArray(v)?v:[v]).filter(isAhuImage);
-   const response=esc(ahuPhotoResponse(b,a).trim());
-   return (pics.length?pics:[null]).map((p,i)=>{
-     const label=i===0?esc(b.label):esc(b.label)+' (continued)';
-     const content=(i===0?response:'')+(p?image(p,'photo'):'');
-     return `<tr><th>${label}</th><td>${content||'—'}</td></tr>`;
-   }).join('');
- }
- return `<tr><th>${esc(b.label)}</th><td>${b.type==='signature'&&isAhuImage(v)?image(v,'signature'):esc(v||'—')}</td></tr>`;
+ const photos=ahuQuestionPhotos(b,a).map(src=>image(src,'photo')).join('');
+ const answer=b.type==='photo'?ahuPhotoResponse(b,a).trim():v;
+ const response=b.type==='signature'&&isAhuImage(v)?image(v,'signature'):esc(answer??'');
+ return `<tr><th>${esc(b.label)}</th><td>${response||photos?response+photos:'—'}</td></tr>`;
  }).join('')}</tbody></table></section>`).join('');
- return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(r.title||'AHU PPM')}</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font:11pt Arial,sans-serif;color:#27343a;margin:0}.cover{height:250mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;break-after:page}.logo{width:190px;max-width:70%;margin-bottom:30px}h1{font-size:24pt;margin:0 0 12px;color:#14738f}.cover p{margin:5px 0}h2{font-size:12pt;background:#34454d;color:white;padding:8px 10px;margin:15px 0 0;break-after:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:7px;border:1px solid #dce2e5;overflow-wrap:anywhere;white-space:pre-wrap}th{font-weight:normal;width:43%;background:#f5f7f8}tr{break-inside:avoid}.photo{display:block;max-width:100%;max-height:112mm;object-fit:contain}.signature{max-width:100%;max-height:30mm}.guidance{font-style:italic;font-size:10pt;margin:6px 0} </style></head><body><div class="cover"><img class="logo" src="${typeof location!=='undefined'?esc(location.origin):''}/jag-logo.png" alt="JAG"><h1>${esc(ahuReportTitle)}</h1><p>${esc(a['ahu-unit']||'—')}</p><p>${esc(a['ahu-site']||r.projectId?.name||'—')}</p><p>${esc(r.building?.name||'')}</p><p>${esc(a['ahu-ppm-date']||r.inspectionDate||'—')}</p><p>Record ${esc(r._id||'')}</p></div>${rows}${r.notes?`<h2>Additional inspection notes</h2><p>${esc(r.notes)}</p>`:''}</body></html>`;
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(r.title||'AHU PPM')}</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font:11pt Arial,sans-serif;color:#27343a;margin:0}.cover{height:250mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;break-after:page}.logo{width:190px;max-width:70%;margin-bottom:30px}h1{font-size:24pt;margin:0 0 12px;color:#14738f}.cover p{margin:5px 0}h2{font-size:12pt;background:#34454d;color:white;padding:8px 10px;margin:15px 0 0;break-after:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;vertical-align:top;padding:7px;border:1px solid #dce2e5;overflow-wrap:anywhere;white-space:pre-wrap}th{font-weight:normal;width:43%;background:#f5f7f8}tr{break-inside:avoid}.photo{display:block;max-width:100%;max-height:112mm;object-fit:contain;break-inside:avoid}.signature{max-width:100%;max-height:30mm}.guidance{font-style:italic;font-size:10pt;margin:6px 0} </style></head><body><div class="cover"><img class="logo" src="${typeof location!=='undefined'?esc(location.origin):''}/jag-logo.png" alt="JAG"><h1>${esc(ahuReportTitle)}</h1><p>${esc(a['ahu-unit']||'—')}</p><p>${esc(a['ahu-site']||r.projectId?.name||'—')}</p><p>${esc(r.building?.name||'')}</p><p>${esc(a['ahu-ppm-date']||r.inspectionDate||'—')}</p></div>${rows}${r.notes?`<h2>Additional inspection notes</h2><p>${esc(r.notes)}</p>`:''}</body></html>`;
 }

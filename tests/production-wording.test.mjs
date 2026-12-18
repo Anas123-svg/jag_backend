@@ -74,12 +74,31 @@ test('a v3 template with the earlier louvre move upgrades once and keeps saved i
   assert.deepEqual(template(migrated),current);
   assert.deepEqual(template(migrateWorkspace(migrated)),current);
   assert.deepEqual(migrated.inspections,state.inspections);
-  assert.match(ahuReportHtml(migrated.inspections[0],String),/Notes on photos after cleaning[\s\S]*Existing photo notes[\s\S]*Strainers/);
+  const html=ahuReportHtml(migrated.inspections[0],String);
+  assert.deepEqual([...html.matchAll(/<h2>(.*?)<\/h2>/g)].map(m=>m[1]),current.sections.map(s=>s.title));
+  assert.match(html,/Strainers[\s\S]*Final assessment[\s\S]*Notes on photos after cleaning[\s\S]*Existing photo notes/);
   const strainers=current.sections.find(s=>s.id==='ahu-section-strainers');
   const photos=strainers.blocks.filter(b=>b.type==='photo');
   assert.equal(photos.length,4);
   const answers=Object.fromEntries(photos.map(b=>[ahuAccessKey(b),true]));
   assert.equal(ahuProgress([strainers],answers).completed,4);
+});
+
+test('historical AHU evidence follows the moved readings and comments in the report',()=>{
+  const photo=n=>'https://res.cloudinary.com/jag/image/upload/v1/test-'+n+'.jpg';
+  const record={_id:'internal-id',templateSnapshot:ahuPpmV2Sections,answers:{
+    'ahu-primary-restart':'69 Pa','ahu-primary-restart-gauge':photo(1),
+    'ahu-secondary-restart':'51 Pa','ahu-secondary-restart:question:photos':[photo(2)],
+    'ahu-section-after-comments:question:photos':[photo(3)],
+    'ahu-section-restart-comments':'Checked','ahu-section-restart-comments:question:photos':[photo(4)],
+    'ahu-ppm-date:question:photos':[photo(5)],
+  }};
+  const html=ahuReportHtml(record,String);
+  assert.doesNotMatch(html,/Readings after restart|After photos|internal-id|test-5/);
+  assert.match(html,/Prefilters.*69 Pa.*test-1.*Secondary filters.*51 Pa<img.*test-2/s);
+  assert.match(html,/Final assessment.*Notes on photos after cleaning<\/th><td><img.*test-3.*Comments after restart<\/th><td>Checked<img.*test-4/s);
+  assert.equal((html.match(/class="photo"/g)||[]).length,4);
+  assert.equal(ahuProgress(record.templateSnapshot,record.answers).completed,3);
 });
 
 test('heater photo wording is corrected without changing the saved inspection or custom labels',()=>{

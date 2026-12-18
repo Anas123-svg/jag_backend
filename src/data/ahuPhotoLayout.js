@@ -16,66 +16,69 @@ export const strainerPhotos = [
 
 export const ahuSectionComment = id => ({id:`${id}-comments`,label:'Section comments',type:'textarea',required:false,sectionComment:true});
 
-const oldComment = 'ahu-section-after-comments';
-export function hasAfterPhotoNotes(answers = {}) {
-  return Boolean(answers?.[oldComment] || answers?.[`${oldComment}:question:photos`]?.length);
-}
-
+const afterId='ahu-section-after';
 const restartId='ahu-section-restart';
+const oldComment=afterId+'-comments';
 const restartComment=restartId+'-comments';
-export function hasRestartNotes(answers={}) {
-  return Boolean(answers?.[restartComment]?.trim?.() || answers?.[restartComment+':question:photos']?.length);
+function hasSavedNote(answers,key) {
+  return Boolean(answers?.[key]?.trim?.() || answers?.[key+':question:photos']?.length);
 }
+export const hasAfterPhotoNotes = answers => hasSavedNote(answers,oldComment);
+export const hasRestartNotes = answers => hasSavedNote(answers,restartComment);
 
 // Move the original blocks, keeping the answer, colour and evidence keys used
 // by stored inspections. Never discard an unfamiliar or incomplete section.
-function placeRestartReadings(sections,keepRestartNotes) {
+function placeRestartReadings(sections) {
   const restart=sections.find(s=>s?.id===restartId);
-  const assessment=sections.find(s=>s?.id==='ahu-section-assessment');
-  if(restart) {
-    const primary=sections.find(s=>s?.id==='ahu-section-prefilters');
-    const secondary=sections.find(s=>s?.id==='ahu-section-secondary');
-    const blocks=restart.blocks;
-    if(!Array.isArray(blocks)||!primary?.blocks?.some(b=>b.id==='ahu-primary-condition')||
-       !secondary?.blocks?.some(b=>b.id==='ahu-secondary-condition')||
-       (keepRestartNotes&&!assessment?.blocks))return sections;
-    const fields=new Map(blocks.map(b=>[b?.id,b]));
-    const readings=['ahu-primary-restart','ahu-primary-restart-gauge','ahu-secondary-restart'];
-    if(blocks.length!==readings.length+Number(fields.has(restartComment))||
-       readings.some(id=>!fields.has(id))||
-       sections.some(s=>s!==restart&&s?.blocks?.some(b=>readings.includes(b?.id))))return sections;
-    const [reading,gauge,secondaryReading]=readings.map(id=>fields.get(id));
-    sections=sections.filter(s=>s!==restart).map(s=>{
-      if(s!==primary&&s!==secondary)return s;
-      const anchor=s===primary?'ahu-primary-condition':'ahu-secondary-condition';
-      const index=s.blocks.findIndex(b=>b.id===anchor)+1;
-      const updated=s.blocks.slice();
-      updated.splice(index,0,...(s===primary?[reading,gauge]:[secondaryReading]));
-      return {...s,blocks:updated};
-    });
-  }
-  // Older comments cover both filters. Keep them separate from today's
-  // assessment comments, including when an offline save uses the new template.
-  if(!keepRestartNotes||!assessment?.blocks||assessment.blocks.some(b=>b.id===restartComment))return sections;
-  const blocks=assessment.blocks.slice();
-  const note={...ahuSectionComment(restartId),label:'Comments after restart'};
-  const index=blocks.findIndex(b=>b.id==='ahu-final-notes');
-  blocks.splice(index+1,0,note);
-  return sections.map(s=>s===assessment?{...s,blocks}:s);
+  if(!restart)return sections;
+  const primary=sections.find(s=>s?.id==='ahu-section-prefilters');
+  const secondary=sections.find(s=>s?.id==='ahu-section-secondary');
+  const blocks=restart.blocks;
+  if(!Array.isArray(blocks)||!primary?.blocks?.some(b=>b.id==='ahu-primary-condition')||
+     !secondary?.blocks?.some(b=>b.id==='ahu-secondary-condition'))return sections;
+  const fields=new Map(blocks.map(b=>[b?.id,b]));
+  const readings=['ahu-primary-restart','ahu-primary-restart-gauge','ahu-secondary-restart'];
+  if(blocks.length!==readings.length+Number(fields.has(restartComment))||
+     readings.some(id=>!fields.has(id))||
+     sections.some(s=>s!==restart&&s?.blocks?.some(b=>readings.includes(b?.id))))return sections;
+  const [reading,gauge,secondaryReading]=readings.map(id=>fields.get(id));
+  return sections.filter(s=>s!==restart).map(s=>{
+    if(s!==primary&&s!==secondary)return s;
+    const anchor=s===primary?'ahu-primary-condition':'ahu-secondary-condition';
+    const index=s.blocks.findIndex(b=>b.id===anchor)+1;
+    const updated=s.blocks.slice();
+    updated.splice(index,0,...(s===primary?[reading,gauge]:[secondaryReading]));
+    return {...s,blocks:updated};
+  });
 }
 
 export function ahuPhotoSections(sections,keepAfterNotes=false,keepRestartNotes=false) {
-  return placeRestartReadings(pairPhotos(sections,keepAfterNotes),keepRestartNotes);
+  const hasAssessment=sections.some(s=>s?.id==='ahu-section-assessment'&&Array.isArray(s.blocks));
+  // Keep the source section if a custom snapshot has no home for its notes.
+  const paired=keepAfterNotes&&!hasAssessment ? sections : pairPhotos(sections);
+  const layout=keepRestartNotes&&!hasAssessment ? paired : placeRestartReadings(paired);
+  if(!hasAssessment||(!keepAfterNotes&&!keepRestartNotes))return layout;
+  const assessment=layout.find(s=>s?.id==='ahu-section-assessment');
+
+  // These observations can cover multiple questions. Keep their original answer
+  // and photo keys together under Final assessment, even after an offline sync.
+  const notes=[];
+  function addNote(sectionId,label) {
+    const note=ahuSectionComment(sectionId);
+    if(layout.some(s=>s?.id===sectionId||s?.blocks?.some(b=>b.id===note.id)))return;
+    notes.push({...note,label});
+  }
+  if(keepAfterNotes)addNote(afterId,'Notes on photos after cleaning');
+  if(keepRestartNotes)addNote(restartId,'Comments after restart');
+  if(!notes.length)return layout;
+  const blocks=assessment.blocks.slice();
+  blocks.splice(blocks.findIndex(b=>b.id==='ahu-final-notes')+1,0,...notes);
+  return layout.map(s=>s===assessment?{...s,blocks}:s);
 }
 
-function pairPhotos(sections, keepAfterNotes) {
-  const after = sections.find(s => s?.id === 'ahu-section-after');
+function pairPhotos(sections) {
+  const after = sections.find(s => s?.id === afterId);
   const id = 'ahu-section-strainers';
-  // An offline creation can sync after the server has adopted the new template.
-  if (!after && keepAfterNotes) {
-    const notes = {id:'ahu-section-after',title:'Notes on photos after cleaning',blocks:[ahuSectionComment('ahu-section-after')]};
-    return sections.flatMap(s => s?.id === id ? [notes,s] : [s]);
-  }
   if (!['After Photos','Photos after cleaning'].includes(after?.title) || !Array.isArray(after.blocks) || sections.some(s => s?.id === id)) return sections;
 
   const photos = after.blocks.filter(b => b?.id !== oldComment);
@@ -96,6 +99,5 @@ function pairPhotos(sections, keepAfterNotes) {
   if (remaining.size) return sections;
   const strainers = {id,title:'Strainers',description:'',sourcePages:'',
     blocks:[...strainerPhotos.map(b => ({...b})),ahuSectionComment(id)]};
-  const notes = {...after,title:'Notes on photos after cleaning',blocks:after.blocks.filter(b => b.id === oldComment)};
-  return paired.flatMap(s => s === after ? (keepAfterNotes ? [notes,strainers] : [strainers]) : [s]);
+  return paired.map(s => s === after ? strainers : s);
 }
