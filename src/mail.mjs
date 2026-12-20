@@ -25,7 +25,25 @@ export function createInviteMailer(env=process.env,{transportFactory=defaultTran
  // Preserve the existing invitation behavior: no configured SMTP means no invitation.
  try{smtpSettings(env);}catch{return null;}
  const client=createSmtpClient(env,transportFactory);
- return async ({name,email,password,loginUrl})=>client.send({to:{name,address:email},subject:'Your JAG workspace access',text:`Hello ${name},\n\nYou have been invited to the JAG Mechanical Building Services workspace.\n\nSign in: ${loginUrl}\nEmail: ${email}\nTemporary password: ${password}\n\nSign in with your email and temporary password within 7 days. You will be asked to choose a new password before accessing the workspace. Do not share these credentials.\n\nJAG · Xoftics`},email);
+ return async ({name,email,password,loginUrl})=>client.send({
+  to:{name,address:email},
+  subject:'Your JAG workspace access',
+  text:`Hello ${name},
+
+You have been invited to the JAG Mechanical Building Services workspace.
+
+Open your personal sign-in link within 7 days.
+${loginUrl}
+
+Email: ${email}
+Temporary password: ${password}
+
+Use this link to sign in with the email and temporary password above. Choose a new password before accessing the workspace.
+
+The link works for one sign-in. Please keep it private.
+
+JAG · Xoftics`
+ },email);
 }
 export function createReportMailer(env=process.env,{transportFactory=defaultTransport}={}){
  try{smtpSettings(env);}catch{return null;}

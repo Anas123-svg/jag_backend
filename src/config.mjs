@@ -22,7 +22,8 @@ export function configureDns(env=process.env){
 }
 export function serverSettings(env=process.env){
  const production=env.NODE_ENV==='production';const host=env.HOST||(production?'0.0.0.0':'127.0.0.1');
- const loginUrl=env.JAG_FRONTEND_URL||(production?'':'http://localhost:3017');
+ // A legacy comma-separated origin list must not become part of an emailed path.
+ const loginUrl=env.JAG_FRONTEND_URL?.split(',',1)[0].trim()||(production?'':'http://localhost:3017');
  // A missing production frontend URL must not prevent API login or health checks.
  // Invitation creation explicitly requires it instead.
  if(loginUrl){let url;try{url=new URL(loginUrl);}catch{throw Error('Set JAG_FRONTEND_URL to the deployed frontend URL.');}

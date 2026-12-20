@@ -29,8 +29,16 @@ test('SMTP acceptance must include exact configured destination; malformed or mi
  let called=false;const missing=createHelpDeskMailer({...env,SMTP_PASSWORD:''},{transportFactory:()=>{called=true;}});await assert.rejects(()=>missing(message),e=>e.code==='SMTP_CONFIG');assert.equal(called,false);
 });
 test('invitation emails still use existing transport and recipient, and missing config disables invitations',async()=>{
- const send=createInviteMailer(env,{transportFactory:()=>({sendMail:async m=>{assert.deepEqual(m.to,{name:'Engineer',address:'engineer@example.test'});assert.equal(m.from.address,env.SMTP_USER);assert.match(m.text,/Temporary password: sample-password/);return {accepted:['engineer@example.test']};}})});
- await send({name:'Engineer',email:'engineer@example.test',password:'sample-password',loginUrl:'https://example.test'});assert.equal(createInviteMailer({}),null);
+ const loginUrl='https://example.test/#/invite/'+'a'.repeat(64);
+ const send=createInviteMailer(env,{transportFactory:()=>({sendMail:async m=>{
+  assert.deepEqual(m.to,{name:'Engineer',address:'engineer@example.test'});
+  assert.equal(m.from.address,env.SMTP_USER);
+  assert.match(m.text,/^Temporary password: 11223344$/m);
+  assert.ok(m.text.includes(loginUrl));
+  assert.match(m.text,/within 7 days/);
+  return {accepted:['engineer@example.test']};
+ }})});
+ await send({name:'Engineer',email:'engineer@example.test',password:'11223344',loginUrl});assert.equal(createInviteMailer({}),null);
 });
 test('SMTP error classification is useful and never repeats raw replies or credentials',()=>{
  for(const [error,kind] of [[{code:'EAUTH',responseCode:535},'SMTP_AUTH'],[{code:'ETIMEDOUT'},'SMTP_NETWORK'],[{code:'ETLS'},'SMTP_TLS'],[{code:'EENVELOPE',command:'MAIL FROM',responseCode:550},'SMTP_SENDER'],[{code:'EENVELOPE',command:'RCPT TO',responseCode:550},'SMTP_RECIPIENT'],[{code:'EMESSAGE',responseCode:554},'SMTP_REJECTED'],[{code:'SMTP_CONFIG'},'SMTP_CONFIG'],[{},'SMTP_UNKNOWN']]){

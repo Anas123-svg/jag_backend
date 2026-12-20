@@ -39,10 +39,31 @@ export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',lo
   const email=normal(data?.email);throttle(`ip:${ip}`,100);throttle(`email:${email}`,15);
   const found=await read(s=>{const m=s.members.find(m=>normal(m.userId?.email)===email);return {m,a:(s.authAccounts||[]).find(a=>a.userId===m?.userId?._id)};});
   const {m,a}=found;const verified=await verify(data?.password,a?.passwordHash||'00000000000000000000000000000000:'+ '0'.repeat(128));
+  // The shared temporary password alone must never grant a setup session.
+  const shared=a?.pending && data?.password===tempPassword;
+  const linkValid=typeof data?.invitationToken==='string' && /^[a-f0-9]{64}$/.test(data.invitationToken)
+    && safeEqual(digest(data.invitationToken),a?.invitationTokenHash);
+  if(data?.password===tempPassword && (!active(m)||!verified||(shared && !linkValid)))
+   throw fail('Open the latest link in your invitation email and use the invited address. If needed, ask your administrator to resend the invitation.',401);
   if(!active(m)||!a||!verified)throw fail('Invalid email or password.',401);
-  if(inviteExpired(a)||(production&&a.pending&&data?.password===tempPassword))throw fail('Temporary password expired or needs replacement. Ask your administrator to resend the invitation.',401);
+  if(inviteExpired(a))throw fail('Temporary password expired. Ask your administrator to resend the invitation.',401);
   const token=randomBytes(32).toString('hex');const tokenHash=digest(token);
-  const result=await mutate(s=>{const current=accounts(s).find(x=>x.userId===a.userId),m=member(s,a.userId);if(!active(m)||!current||current.passwordHash!==a.passwordHash||current.pending!==a.pending||inviteExpired(current))throw fail('Account changed. Sign in again.',401);if(current.pending)current.temporaryPasswordExpires=inviteExpiry(current);delete current.activationHash;delete current.activationExpires;current.sessions=[...(current.sessions||[]).filter(x=>x.expires>Date.now()).slice(-9),{hash:tokenHash,expires:Date.now()+ttl}];return profile(s,m,current);});
+  const result=await mutate(s=>{
+   const current=accounts(s).find(x=>x.userId===a.userId),m=member(s,a.userId);
+   if(!active(m)||!current||current.passwordHash!==a.passwordHash||current.pending!==a.pending||inviteExpired(current))
+    throw fail('Account changed. Sign in again.',401);
+   if(shared){
+    // Consume the link in the same transaction as session creation, even for simultaneous requests.
+    if(!safeEqual(current.invitationTokenHash,digest(data.invitationToken)))throw fail('Invitation already used or replaced.',401);
+    delete current.invitationTokenHash;
+   }
+   if(current.pending)current.temporaryPasswordExpires=inviteExpiry(current);
+   delete current.activationHash;
+   delete current.activationExpires;
+   const expires=current.pending?Math.min(Date.now()+ttl,inviteExpiry(current)):Date.now()+ttl;
+   current.sessions=[...(current.sessions||[]).filter(x=>x.expires>Date.now()).slice(-9),{hash:tokenHash,expires}];
+   return profile(s,m,current);
+  });
   attempts.delete(`email:${email}`);return {token,profile:result};
  }
  async function authenticate(header){const match=/^Bearer ([a-f0-9]{64})$/.exec(header||'');if(!match)throw fail('Sign in required.',401);const tokenHash=digest(match[1]);return read(s=>{const a=(s.authAccounts||[]).find(a=>a.sessions?.some(x=>x.hash===tokenHash&&x.expires>Date.now()));const m=member(s,a?.userId);if(!a||!active(m))throw fail('Session expired or access suspended. Sign in again.',401);return {id:a.userId,role:role(m),pending:a.pending,tokenHash,profile:profile(s,m,a)};});}
@@ -80,7 +101,7 @@ export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',lo
    const {a:x,m}=currentAccount(s,actor);
    if(x.passwordHash!==a.passwordHash)throw fail('Account changed.',401);
    Object.assign(x,{passwordHash:hash,pending:false,sessions:[]});
-   delete x.activationHash;delete x.activationExpires;delete x.temporaryPasswordExpires;
+   delete x.invitationTokenHash;delete x.activationHash;delete x.activationExpires;delete x.temporaryPasswordExpires;
    m.userId.onboardingPending=false;m.invitationStatus='activated';
   });
   attempts.delete(key);
@@ -92,10 +113,37 @@ export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',lo
   if(!sendInvite)throw fail('SMTP is not configured. Contact your administrator.',503);
   const name=String(data?.name||'').trim(),email=normal(data?.email),r=data?.role||'inspector';
   if(!existingId&&(!name||name.length>120||!validEmail(email)||!['inspector','manager','viewer'].includes(r)))throw fail('Enter a valid name, email and role.');
-  const invitationPassword=randomBytes(18).toString('base64url');
-  const passwordHash=await hashPassword(invitationPassword),temporaryPasswordExpires=Date.now()+7*86400000;
-  const m=await mutate(s=>{admin(s,actor);let m;if(existingId){m=member(s,existingId);if(!active(m)||m.role==='admin')throw fail('Member not available for invitation.',404);const a=accounts(s).find(a=>a.userId===existingId);if(a&&!a.pending)throw fail('This account has already completed setup.',409);if(a){Object.assign(a,{passwordHash,pending:true,temporaryPasswordExpires,sessions:[]});delete a.activationHash;delete a.activationExpires;}else accounts(s).push({userId:existingId,passwordHash,pending:true,temporaryPasswordExpires,sessions:[]});}else{if(s.members.some(m=>normal(m.userId?.email)===email))throw fail('This email is already listed.',409);const id=randomUUID();m={_id:randomUUID(),role:r,isActive:true,userId:{_id:id,id,name,email,isActive:true,accountType:'staff'}};s.members.push(m);accounts(s).push({userId:id,passwordHash,pending:true,temporaryPasswordExpires,sessions:[]});}if(m.role==='client_member')m.role='inspector';m.userId.onboardingPending=true;m.invitationStatus='sending';return publicMember(m);});
-  let sent=false;try{await sendInvite({name:m.userId.name,email:m.userId.email,password:invitationPassword,loginUrl});sent=true;}catch(e){logger.error('JAG invitation email failed:',e.code||'SMTP_ERROR');}
+  const invitationToken=randomBytes(32).toString('hex');
+  const invitationUrl=new URL(loginUrl);
+  invitationUrl.hash='/invite/'+invitationToken;
+  const passwordHash=await hashPassword(tempPassword);
+  const setup={passwordHash,pending:true,invitationTokenHash:digest(invitationToken),temporaryPasswordExpires:Date.now()+7*86400000,sessions:[]};
+  const m=await mutate(s=>{
+   admin(s,actor);
+   let m;
+   if(existingId){
+    m=member(s,existingId);
+    if(!active(m)||m.role==='admin')throw fail('Member not available for invitation.',404);
+    const a=accounts(s).find(a=>a.userId===existingId);
+    if(a&&!a.pending)throw fail('This account has already completed setup.',409);
+    if(a){
+     Object.assign(a,setup);
+     delete a.activationHash;
+     delete a.activationExpires;
+    }else accounts(s).push({userId:existingId,...setup});
+   }else{
+    if(s.members.some(m=>normal(m.userId?.email)===email))throw fail('This email is already listed.',409);
+    const id=randomUUID();
+    m={_id:randomUUID(),role:r,isActive:true,userId:{_id:id,id,name,email,isActive:true,accountType:'staff'}};
+    s.members.push(m);
+    accounts(s).push({userId:id,...setup});
+   }
+   if(m.role==='client_member')m.role='inspector';
+   m.userId.onboardingPending=true;
+   m.invitationStatus='sending';
+   return publicMember(m);
+  });
+  let sent=false;try{await sendInvite({name:m.userId.name,email:m.userId.email,password:tempPassword,loginUrl:invitationUrl.href});sent=true;}catch(e){logger.error('JAG invitation email failed:',e.code||'SMTP_ERROR');}
   await mutate(s=>{const current=member(s,m.userId._id);const a=accounts(s).find(a=>a.userId===m.userId._id);if(current&&a?.passwordHash===passwordHash&&a.pending){current.invitationStatus=sent?'sent':'failed';current.invitedAt=new Date().toISOString();}});
   return {data:{...m,invitationStatus:sent?'sent':'failed'},emailSent:sent,message:sent?'Invitation sent.':'Account saved, but email delivery failed. Use Resend invitation.'};
  }

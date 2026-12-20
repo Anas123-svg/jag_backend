@@ -15,7 +15,7 @@ test('each user can edit only their own profile and revoke sessions by changing 
  const adminLogin=await auth.login(admin);
  const actor=await auth.authenticate('Bearer '+adminLogin.token);
  await auth.invitation(actor,{email:'member@example.test',name:'Viewer',role:'viewer'});
- const pending=await auth.login(invitation);
+ const pending=await auth.login({...invitation,invitationToken:new URL(invitation.loginUrl).hash.split('/').at(-1)});
  const server=createJagServer({store,auth});
  server.listen(0,'127.0.0.1');
  await once(server,'listening');
