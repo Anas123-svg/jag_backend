@@ -16,7 +16,7 @@ const inviteExpired=a=>a.pending&&(!Number.isFinite(inviteExpiry(a))||inviteExpi
 const member=(s,id)=>s.members.find(m=>m.userId?._id===id);
 const active=m=>m?.isActive&&m.userId?.isActive&&!m.removedAt;
 const role=m=>m.role==='client_member'?'inspector':m.role;
-const profile=(s,m,a)=>({user:{...m.userId,mustChangePassword:!!a.pending},workspaces:[{...s.workspace,role:role(m)}],defaultWorkspaceSlug:'jag'});
+const profile=(s,m,a)=>({user:{...m.userId,jobTitle:a.jobTitle||'',mustChangePassword:!!a.pending},workspaces:[{...s.workspace,role:role(m)}],defaultWorkspaceSlug:'jag'});
 const publicMember=m=>structuredClone(m);
 function admin(s,actor){const m=member(s,actor.id);if(!active(m)||m.role!=='admin')throw fail('Administrator access required.',403);}
 export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',logger=console,production=false}){
@@ -46,7 +46,46 @@ export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',lo
   attempts.delete(`email:${email}`);return {token,profile:result};
  }
  async function authenticate(header){const match=/^Bearer ([a-f0-9]{64})$/.exec(header||'');if(!match)throw fail('Sign in required.',401);const tokenHash=digest(match[1]);return read(s=>{const a=(s.authAccounts||[]).find(a=>a.sessions?.some(x=>x.hash===tokenHash&&x.expires>Date.now()));const m=member(s,a?.userId);if(!a||!active(m))throw fail('Session expired or access suspended. Sign in again.',401);return {id:a.userId,role:role(m),pending:a.pending,tokenHash,profile:profile(s,m,a)};});}
- async function changePassword(actor,data){if(!validPassword(data?.newPassword))throw fail('Use a new password of 8–128 characters, different from the temporary invitation password.');const a=await read(s=>(s.authAccounts||[]).find(a=>a.userId===actor.id));if(!await verify(data?.currentPassword,a?.passwordHash))throw fail('Current password is incorrect.',400);if(actor.pending&&data.newPassword===data.currentPassword)throw fail('Choose a password different from your invitation password.');const hash=await hashPassword(data.newPassword);await mutate(s=>{const x=accounts(s).find(a=>a.userId===actor.id);if(!x||x.passwordHash!==a.passwordHash||!active(member(s,actor.id)))throw fail('Account changed.',401);Object.assign(x,{passwordHash:hash,pending:false,sessions:[]});delete x.activationHash;delete x.activationExpires;delete x.temporaryPasswordExpires;const m=member(s,actor.id);m.userId.onboardingPending=false;m.invitationStatus='activated';});return {ok:true};}
+ function currentAccount(s,actor){
+  const a=accounts(s).find(item=>item.userId===actor.id);
+  const m=member(s,actor.id);
+  if(!active(m)||!a?.sessions?.some(x=>x.hash===actor.tokenHash&&x.expires>Date.now()))
+   throw fail('Account changed. Sign in again.',401);
+  return {a,m};
+ }
+ async function updateProfile(actor,data){
+  if(!data||typeof data.name!=='string'||(data.jobTitle!==undefined&&typeof data.jobTitle!=='string')||
+    Object.keys(data).some(key=>!['name','jobTitle'].includes(key)))
+   throw fail('Only your name and job title can be updated here.');
+  const name=data.name.trim().replace(/\s+/g,' '),jobTitle=data.jobTitle?.trim().replace(/\s+/g,' ');
+  if(!name||name.length>120)throw fail('Enter a name of up to 120 characters.');
+  if(jobTitle?.length>80)throw fail('Use up to 80 characters for your job title.');
+  return mutate(s=>{
+   const {a,m}=currentAccount(s,actor);
+   if(a.pending)throw fail('Finish setting up your password first.',403);
+   m.userId.name=name;
+   if(jobTitle!==undefined)a.jobTitle=jobTitle;
+   return profile(s,m,a);
+  });
+ }
+ async function changePassword(actor,data){
+  if(!validPassword(data?.newPassword))throw fail('Use a new password of 8–128 characters, different from the temporary invitation password.');
+  const key='password:'+actor.id;
+  throttle(key,10);
+  const a=await read(s=>(s.authAccounts||[]).find(a=>a.userId===actor.id));
+  if(!await verify(data?.currentPassword,a?.passwordHash))throw fail('Current password is incorrect.',400);
+  if(data.newPassword===data.currentPassword)throw fail('Choose a password different from your current password.');
+  const hash=await hashPassword(data.newPassword);
+  await mutate(s=>{
+   const {a:x,m}=currentAccount(s,actor);
+   if(x.passwordHash!==a.passwordHash)throw fail('Account changed.',401);
+   Object.assign(x,{passwordHash:hash,pending:false,sessions:[]});
+   delete x.activationHash;delete x.activationExpires;delete x.temporaryPasswordExpires;
+   m.userId.onboardingPending=false;m.invitationStatus='activated';
+  });
+  attempts.delete(key);
+  return {ok:true};
+ }
  async function logout(actor){await mutate(s=>{const a=accounts(s).find(a=>a.userId===actor.id);if(a)a.sessions=a.sessions.filter(x=>x.hash!==actor.tokenHash);});return {ok:true};}
  async function invitation(actor, data, existingId){
   if(!loginUrl)throw fail('Set JAG_FRONTEND_URL before sending invitations.',503);
@@ -61,5 +100,5 @@ export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',lo
   return {data:{...m,invitationStatus:sent?'sent':'failed'},emailSent:sent,message:sent?'Invitation sent.':'Account saved, but email delivery failed. Use Resend invitation.'};
  }
  async function updateMember(actor,id,isActive,remove=false){return mutate(s=>{admin(s,actor);const m=member(s,id);if(!m||m.role==='admin')throw fail('Administrator accounts cannot be modified here.',403);m.isActive=isActive&&!remove;if(remove)m.removedAt=new Date().toISOString();else if(isActive)delete m.removedAt;const a=accounts(s).find(a=>a.userId===id);if(a)a.sessions=[];return {data:publicMember(m)};});}
- return {bootstrap,login,authenticate,changePassword,logout,invitation,updateMember};
+ return {bootstrap,login,authenticate,updateProfile,changePassword,logout,invitation,updateMember};
 }

@@ -51,6 +51,7 @@ const fields={
 };
 // Verify deployed API capabilities without a login or a project write.
 export const liveStatus={ok:true,features:{
+ accountProfile:true,
  ahuPpmFilterLayout:true,
  projectClients:['createProject','updateProject'].every(name=>fields[name][1].split(' ').includes('clients')),
 }};
@@ -102,6 +103,7 @@ export function createJagHandler({store,username,password,auth,sendHelpDesk,send
     if(path==='/api/auth/change-password'&&req.method==='POST')return json(res,200,await auth.changePassword(actor,await body(req)));
     if(path==='/api/auth/logout'&&req.method==='POST')return json(res,200,await auth.logout(actor));
     if(actor.pending)throw fault('Change your temporary password before accessing JAG.',403);
+    if(path==='/api/auth/profile'&&req.method==='POST')return json(res,200,await auth.updateProfile(actor,await body(req,4096)));
    }
    if(path==='/api/report-email'){
     if(!actor)throw fault('Sign in to email a report.',401);
