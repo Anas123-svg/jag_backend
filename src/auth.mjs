@@ -6,10 +6,10 @@ const fail=(message,httpStatus=400)=>Object.assign(new Error(message),{httpStatu
 const digest=x=>createHash('sha256').update(x).digest('hex');
 const normal=x=>String(x??'').trim().toLowerCase();
 const validEmail=x=>x.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x);
-const validPassword=x=>typeof x==='string'&&x.length>=8&&x.length<=128&&x!==tempPassword;
+const validPassword=x=>typeof x==='string'&&x.length>0;
 const safeEqual=(a,b)=>typeof a==='string'&&typeof b==='string'&&timingSafeEqual(Buffer.from(digest(a),'hex'),Buffer.from(digest(b),'hex'));
 async function hashPassword(p){const salt=randomBytes(16).toString('hex');return `${salt}:${(await derive(p,salt,64)).toString('hex')}`;}
-async function verify(p,hash){if(typeof p!=='string'||p.length>128||!hash)return false;const [salt,key]=hash.split(':');return safeEqual((await derive(p,salt,64)).toString('hex'),key);}
+async function verify(p,hash){if(!validPassword(p)||!hash)return false;const [salt,key]=hash.split(':');return safeEqual((await derive(p,salt,64)).toString('hex'),key);}
 const accounts=s=>s.authAccounts??=[];
 // Old pending accounts retain their original temporary credential expiry.
 const inviteExpiry=a=>a.temporaryPasswordExpires??a.activationExpires;
@@ -44,6 +44,9 @@ export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',lo
   const shared=a?.pending && data?.password===tempPassword;
   const linkValid=typeof data?.invitationToken==='string' && /^[a-f0-9]{64}$/.test(data.invitationToken)
     && safeEqual(digest(data.invitationToken),a?.invitationTokenHash);
+  // An old setup link must not become a normal sign-in if the user keeps the same password.
+  if(data?.invitationToken && (!a?.pending||!linkValid))
+   throw fail('Check your email address and use your latest invitation link. If you already set your password, open JAG directly to sign in.',401);
   if(data?.password===tempPassword && (!active(m)||!verified||(shared && !linkValid)))
    throw fail('Open the latest link in your invitation email and use the invited address. If needed, ask your administrator to resend the invitation.',401);
   if(!active(m)||!a||!verified)throw fail('Invalid email or password.',401);
@@ -91,12 +94,11 @@ export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',lo
   });
  }
  async function changePassword(actor,data){
-  if(!validPassword(data?.newPassword))throw fail('Use a new password of 8–128 characters, different from the temporary invitation password.');
+  if(!validPassword(data?.newPassword))throw fail('Enter a password.');
   const key='password:'+actor.id;
   throttle(key,10);
   const a=await read(s=>(s.authAccounts||[]).find(a=>a.userId===actor.id));
   if(!await verify(data?.currentPassword,a?.passwordHash))throw fail('Current password is incorrect.',400);
-  if(data.newPassword===data.currentPassword)throw fail('Choose a password different from your current password.');
   const hash=await hashPassword(data.newPassword);
   await mutate(s=>{
    const {a:x,m}=currentAccount(s,actor);

@@ -23,9 +23,29 @@ test('admin invite, invitation link sign-in, password change, permissions, signo
  assert.equal(invited.data.profile.user.mustChangePassword,true);
  const temp=invited.data.token;
  assert.equal((await rpc('projects',['jag'],temp)).status,403);
- assert.equal((await call('/auth/change-password',{currentPassword:mail[0].password,newPassword:'1234567'},temp)).status,400);assert.equal((await call('/auth/change-password',{currentPassword:mail[0].password,newPassword:mail[0].password},temp)).status,400);assert.equal((await call('/auth/change-password',{currentPassword:mail[0].password,newPassword:'testword'},temp)).status,200);assert.equal((await call('/auth/me',undefined,temp)).status,401);assert.equal((await login(mail[0].email,mail[0].password)).status,401);const engineer=(await login(mail[0].email,'testword')).data.token;assert.ok(engineer);assert.equal((await rpc('projects',['jag'],engineer)).status,200);assert.equal((await rpc('inviteClientTeammate',['jag',{name:'x',email:'x@jag.example'}],engineer)).status,403);assert.equal((await rpc('createProject',['jag',{name:'x'}],engineer)).status,403);
+ for(const newPassword of ['',null,1234]){
+  assert.equal((await call('/auth/change-password',{currentPassword:mail[0].password,newPassword},temp)).status,400);
+ }
+ assert.equal((await call('/auth/change-password',{currentPassword:mail[0].password,newPassword:'testword'},temp)).status,200);assert.equal((await call('/auth/me',undefined,temp)).status,401);assert.equal((await login(mail[0].email,mail[0].password)).status,401);const engineer=(await login(mail[0].email,'testword')).data.token;assert.ok(engineer);assert.equal((await rpc('projects',['jag'],engineer)).status,200);assert.equal((await rpc('inviteClientTeammate',['jag',{name:'x',email:'x@jag.example'}],engineer)).status,403);assert.equal((await rpc('createProject',['jag',{name:'x'}],engineer)).status,403);
  const p=(await rpc('projects',['jag'],engineer)).data.data[0];assert.equal((await rpc('setBuildingArchived',['jag',p._id,p.buildings[0]._id,true],engineer)).status,403);const created=await rpc('createInspection',['jag',{projectId:p._id,buildingId:p.buildings[0]._id,templateId:'jag-ahu-ppm'}],engineer);assert.equal(created.status,200);assert.equal(created.data.data.createdBy,id);
  const backup=await rpc('exportLocalData',[],adm);assert.equal(backup.data.authAccounts,undefined);const members=await rpc('members',['jag'],adm);assert.ok(!JSON.stringify(members).includes('passwordHash'));assert.equal((await rpc('resendInvitation',['jag',id],adm)).status,409);assert.equal((await call('/auth/logout',{},engineer)).status,200);assert.equal((await call('/auth/me',undefined,engineer)).status,401);const token=(await login(mail[0].email,'testword')).data.token;assert.equal((await rpc('updateClientTeammate',['jag',id,false],adm)).status,200);assert.equal((await call('/auth/me',undefined,token)).status,401);assert.equal((await rpc('updateClientTeammate',['jag',id,true],adm)).status,200);assert.equal((await login(mail[0].email,'testword')).status,200);assert.equal((await rpc('deleteClientTeammate',['jag',id],adm)).status,200);assert.equal((await login(mail[0].email,'testword')).status,401);assert.equal((await rpc('members',['jag'],adm)).data.data.length,1);
+});
+
+test('password setup and sign-in preserve any nonempty choice and still revoke old sessions',async()=>{
+ const auth=createAuth({store:memoryStore(),production:true});
+ const email='choices@example.test';
+ let password='initial-private-password';
+ await auth.bootstrap({email,password});
+ for(const choice of ['7','7','11223344','  漢字🪐  ','x'.repeat(128)+'a','x'.repeat(128)+'b']){
+  const {token}=await auth.login({email,password});
+  const actor=await auth.authenticate('Bearer '+token);
+  await assert.rejects(auth.changePassword(actor,{currentPassword:'incorrect',newPassword:choice}),/Current password is incorrect/);
+  await auth.changePassword(actor,{currentPassword:password,newPassword:choice});
+  await assert.rejects(auth.authenticate('Bearer '+token),{httpStatus:401});
+  if(choice!==password)await assert.rejects(auth.login({email,password}),{httpStatus:401});
+  password=choice;
+ }
+ assert.equal((await auth.login({email,password})).profile.user.mustChangePassword,false);
 });
 
 test('bootstrap accepts any nonempty administrator password up to 128 characters',async()=>{

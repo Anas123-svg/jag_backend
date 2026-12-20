@@ -43,10 +43,12 @@ test('production keeps invitations personal, expiring and single-use with a fixe
  const invite=attempts.find(r=>r.status==='fulfilled').value;
  const pending=await auth.authenticate('Bearer '+invite.token);
  assert.ok(pending.pending);
- await assert.rejects(auth.changePassword(pending,{currentPassword:first.password,newPassword:first.password}),/different/);
- await auth.changePassword(pending,{currentPassword:first.password,newPassword:'new-private-password'});
+ await auth.changePassword(pending,{currentPassword:first.password,newPassword:first.password});
+ await assert.rejects(auth.authenticate('Bearer '+invite.token),{httpStatus:401});
  await assert.rejects(auth.login(latest),{httpStatus:401});
- assert.ok((await auth.login({email:first.email,password:'new-private-password'})).token);
+ const normal=await auth.login({email:first.email,password:first.password});
+ assert.equal(normal.profile.user.mustChangePassword,false);
+ assert.equal((await auth.authenticate('Bearer '+normal.token)).pending,false);
  const expired=state.authAccounts.find(a=>a.pending);
  expired.temporaryPasswordExpires=Date.now()-1;
  await assert.rejects(auth.login(second),/expired/);

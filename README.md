@@ -53,7 +53,7 @@ The previous demo identity is upgraded to a real administrator, preserving its u
 
 Set `JAG_FRONTEND_URL` to the deployed frontend URL (or `http://localhost:3017` locally). Configure SMTP using `.env.example`; `SMTP_FROM` defaults to the authenticated mailbox if omitted. Port 465 uses implicit TLS; the mailer validates TLS certificates. Never commit the actual SMTP password. Rotate exposed credentials before deployment. Mail is sent by the backend using Nodemailer. No SMTP credentials are sent to the browser.
 
-In Team, administrators can invite engineers, managers and viewers. The server emails a personal link and the temporary password `11223344`. The recipient must open the link and sign in with their invited email and temporary password within seven days. The first successful sign-in consumes the link and grants only password setup access. Choose a new password of at least eight characters and sign in again. Older individual temporary passwords work until expiry or resend.
+In Team, administrators can invite engineers, managers and viewers. The server emails a personal link and the temporary password `11223344`. The recipient must open the link and sign in with their invited email and temporary password within seven days. The first successful sign-in consumes the link and grants only password setup access. Confirm a nonempty password and sign in again. A long, unique password is recommended because all team invitations share the temporary password. Older individual temporary passwords work until expiry or resend.
 
 If delivery or setup fails, use Resend invitation. This replaces the link and revokes earlier setup sessions. Completed accounts cannot be reset through invitations.
 

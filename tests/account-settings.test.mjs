@@ -49,8 +49,9 @@ test('each user can edit only their own profile and revoke sessions by changing 
  const next='Second-test-password';
  const change=(currentPassword,newPassword)=>call('change-password',first.token,{currentPassword,newPassword});
  assert.equal((await change('wrong',next)).status,400);
- assert.equal((await change(credentials.password,credentials.password)).status,400);
- assert.equal((await change(credentials.password,'short')).status,400);
+ for(const invalid of ['',null,undefined,1234,{}]){
+  assert.equal((await change(credentials.password,invalid)).status,400);
+ }
  const oldActor=await auth.authenticate('Bearer '+first.token);
  assert.equal((await change(credentials.password,next)).status,200);
  for(const session of [first,second])assert.equal((await call('me',session.token)).status,401);
