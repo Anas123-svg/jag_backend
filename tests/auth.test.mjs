@@ -35,7 +35,84 @@ test('bootstrap reports missing email or password separately and rejects excessi
  for(const [email,password,expected] of [['','test',/JAG_ADMIN_EMAIL/],['admin@jag.example',undefined,/non-empty JAG_ADMIN_PASSWORD/],['admin@jag.example','',/non-empty JAG_ADMIN_PASSWORD/],['admin@jag.example','x'.repeat(129),/128 characters/]]){const auth=createAuth({store:memoryStore()});await assert.rejects(auth.bootstrap({email,password}),expected);}
 });
 
- test('legacy pending accounts sign in without a code, expired invitations require resend',async()=>{
+test('permanent removal frees an email without transferring credentials, sessions or assignments',async()=>{
+ const store=memoryStore(),mail=[];
+ const auth=createAuth({store,sendInvite:async message=>mail.push(message)});
+ const adminLogin={email:'admin@example.test',password:'admin-password'};
+ await auth.bootstrap(adminLogin);
+ const authenticate=async credentials=>auth.authenticate('Bearer '+(await auth.login(credentials)).token);
+ const admin=await authenticate(adminLogin);
+ const email='engineer@example.test';
+ const details={name:'Previous Engineer',email,role:'manager'};
+ const credentials=i=>({email,password:mail[i].password,invitationToken:new URL(mail[i].loginUrl).hash.split('/').at(-1)});
+ const original=await auth.invitation(admin,details);
+ const id=original.data.userId.id;
+ const first=await authenticate(credentials(0));
+ await auth.changePassword(first,{currentPassword:mail[0].password,newPassword:'previous-private-password'});
+ const previousLogin={email,password:'previous-private-password'};
+ const previous=await authenticate(previousLogin);
+ await assert.rejects(auth.updateMember(previous,admin.id,false,true),{httpStatus:403});
+ await assert.rejects(auth.updateMember(admin,admin.id,false,true),{httpStatus:403});
+ await auth.updateMember(admin,id,false);
+ await assert.rejects(auth.invitation(admin,{...details,email:email.toUpperCase()}),{httpStatus:409});
+ await auth.updateMember(admin,id,true);
+ const oldSession=await auth.login(previousLogin);
+ await store.mutate(s=>{
+  s.projects[0].managerId=id;
+  s.schedules.push({_id:'visit',assignedTo:id,status:'planned'});
+  s.inspections.push({_id:'past',assignedTo:id,createdBy:id,status:'completed',notes:'Original evidence',version:2});
+ });
+ await auth.updateMember(admin,id,false,true);
+ const state=await store.read(s=>s);
+ assert.ok(!state.members.some(m=>m.userId._id===id));
+ assert.ok(!state.authAccounts.some(a=>a.userId===id));
+ assert.equal(state.projects[0].managerId,null);
+ assert.equal(state.schedules.find(r=>r._id==='visit').assignedTo,null);
+ const record=state.inspections.find(r=>r._id==='past');
+ assert.equal(record.notes,'Original evidence');
+ assert.equal(record.version,2);
+ assert.deepEqual(record.assigneeSnapshot,{_id:id,name:details.name});
+ await assert.rejects(auth.authenticate('Bearer '+oldSession.token),{httpStatus:401});
+ await assert.rejects(auth.updateMember(admin,id,true),{httpStatus:404});
+ const again=await auth.invitation(admin,{name:'Fresh account',email:'  '+email.toUpperCase()+'  ',role:'viewer'});
+ assert.notEqual(again.data.userId.id,id);
+ await assert.rejects(auth.login(previousLogin),{httpStatus:401});
+ await assert.rejects(auth.login(credentials(0)),{httpStatus:401});
+ await assert.rejects(auth.invitation(admin,details),{httpStatus:409});
+ const fresh=await authenticate(credentials(1));
+ assert.equal(fresh.pending,true);
+ assert.equal(fresh.role,'viewer');
+});
+
+test('an old hidden member is removed only when that email is invited again',async()=>{
+ const store=memoryStore(),mail=[];
+ const auth=createAuth({store,sendInvite:async message=>mail.push(message)});
+ const root={email:'admin@example.test',password:'admin-password'};
+ await auth.bootstrap(root);
+ const admin=await auth.authenticate('Bearer '+(await auth.login(root)).token);
+ const person={name:'Former user',email:'former@example.test'};
+ const id=(await auth.invitation(admin,person)).data.userId.id;
+ await store.mutate(s=>{
+  const old=s.members.find(m=>m.userId._id===id);
+  old.removedAt=new Date().toISOString();
+  old.isActive=false;
+  old.userId.email='  FORMER@EXAMPLE.TEST  ';
+ });
+ await assert.rejects(auth.updateMember(admin,id,true),{httpStatus:404});
+ const attempts=await Promise.allSettled([auth.invitation(admin,person),auth.invitation(admin,person)]);
+ assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
+ assert.equal(attempts.find(r=>r.status==='rejected').reason.httpStatus,409);
+ const state=await store.read(s=>s);
+ assert.equal(state.members.length,2);
+ assert.equal(state.authAccounts.length,2);
+ assert.ok(!state.authAccounts.some(a=>a.userId===id));
+ assert.ok(!state.members.some(m=>m.userId._id===id));
+ const credentials=i=>({email:person.email,password:mail[i].password,invitationToken:new URL(mail[i].loginUrl).hash.split('/').at(-1)});
+ await assert.rejects(auth.login(credentials(0)),{httpStatus:401});
+ assert.ok((await auth.login(credentials(1))).profile.user.mustChangePassword);
+});
+
+test('legacy pending accounts sign in without a code, expired invitations require resend',async()=>{
  const store=memoryStore(),mail=[];
  const auth=createAuth({store,sendInvite:async m=>mail.push(m)});
  const oldPassword='old-individual-password';

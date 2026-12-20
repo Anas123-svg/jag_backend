@@ -1,5 +1,6 @@
 import {randomBytes,randomUUID,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
+import {prepareTeamEmail,removeTeamMember} from './team-members.mjs';
 const derive=promisify(scrypt), tempPassword='11223344', ttl=24*60*60*1000;
 const fail=(message,httpStatus=400)=>Object.assign(new Error(message),{httpStatus});
 const digest=x=>createHash('sha256').update(x).digest('hex');
@@ -37,7 +38,7 @@ export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',lo
  }
  async function login(data,ip='unknown'){
   const email=normal(data?.email);throttle(`ip:${ip}`,100);throttle(`email:${email}`,15);
-  const found=await read(s=>{const m=s.members.find(m=>normal(m.userId?.email)===email);return {m,a:(s.authAccounts||[]).find(a=>a.userId===m?.userId?._id)};});
+  const found=await read(s=>{const m=s.members.find(m=>!m.removedAt&&normal(m.userId?.email)===email);return {m,a:(s.authAccounts||[]).find(a=>a.userId===m?.userId?._id)};});
   const {m,a}=found;const verified=await verify(data?.password,a?.passwordHash||'00000000000000000000000000000000:'+ '0'.repeat(128));
   // The shared temporary password alone must never grant a setup session.
   const shared=a?.pending && data?.password===tempPassword;
@@ -132,7 +133,7 @@ export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',lo
      delete a.activationExpires;
     }else accounts(s).push({userId:existingId,...setup});
    }else{
-    if(s.members.some(m=>normal(m.userId?.email)===email))throw fail('This email is already listed.',409);
+    prepareTeamEmail(s,email);
     const id=randomUUID();
     m={_id:randomUUID(),role:r,isActive:true,userId:{_id:id,id,name,email,isActive:true,accountType:'staff'}};
     s.members.push(m);
@@ -147,6 +148,21 @@ export function createAuth({store,sendInvite,loginUrl='http://localhost:3017',lo
   await mutate(s=>{const current=member(s,m.userId._id);const a=accounts(s).find(a=>a.userId===m.userId._id);if(current&&a?.passwordHash===passwordHash&&a.pending){current.invitationStatus=sent?'sent':'failed';current.invitedAt=new Date().toISOString();}});
   return {data:{...m,invitationStatus:sent?'sent':'failed'},emailSent:sent,message:sent?'Invitation sent.':'Account saved, but email delivery failed. Use Resend invitation.'};
  }
- async function updateMember(actor,id,isActive,remove=false){return mutate(s=>{admin(s,actor);const m=member(s,id);if(!m||m.role==='admin')throw fail('Administrator accounts cannot be modified here.',403);m.isActive=isActive&&!remove;if(remove)m.removedAt=new Date().toISOString();else if(isActive)delete m.removedAt;const a=accounts(s).find(a=>a.userId===id);if(a)a.sessions=[];return {data:publicMember(m)};});}
+ async function updateMember(actor,id,isActive,remove=false){
+  return mutate(s=>{
+   admin(s,actor);
+   const m=member(s,id);
+   if(!m || (m.removedAt && !remove))throw fail('Team member not found.',404);
+   if(m.role==='admin')throw fail('Administrator accounts cannot be modified here.',403);
+   if(remove){
+    removeTeamMember(s,m);
+    return {data:null};
+   }
+   m.isActive=isActive;
+   const a=accounts(s).find(a=>a.userId===id);
+   if(a)a.sessions=[];
+   return {data:publicMember(m)};
+  });
+ }
  return {bootstrap,login,authenticate,updateProfile,changePassword,logout,invitation,updateMember};
 }

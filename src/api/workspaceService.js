@@ -1,5 +1,6 @@
 import {installGoshAhuRegister} from '../data/goshAhuRegister.js';
 import {isMailbox} from '../smtp-settings.mjs';
+import {prepareTeamEmail,removeTeamMember} from '../team-members.mjs';
 import {ahuAssetDefaults,validateAhuTarget} from '../data/ahuAssets.js';
 import {isFcuInspection,fcuCheckCount} from '../data/fcuInspection.js';
 import {isAhuChecklist,checklistProgress} from '../data/ahuChecklist.js';
@@ -46,6 +47,7 @@ export function migrateWorkspace(saved){
 const wrap=data=>({data});
 const find=(arr,key)=>{const row=arr.find(x=>x._id===String(key));if(!row)throw new Error('This record is no longer available.');return row;};
 const who=(s,key)=>s.members.find(m=>m.userId._id===key)?.userId||null;
+const pastAssignee=r=>r.assignedTo && r.assigneeSnapshot?._id===r.assignedTo ? r.assigneeSnapshot : null;
 function project(s,p){
  const archived=s.buildings.filter(b=>b.projectId===p._id&&b.isArchived);
  // Cleared locations still identify historic inspections and AHU assets.
@@ -71,7 +73,7 @@ function inspection(s,r){
  const template=clientTemplate(s.templates.find(t=>t._id===r.templateId));
  return {...r,templateSnapshot,building:s.buildings.find(b=>b._id===r.buildingId)||null,
   asset:s.assets.find(a=>a._id===r.assetId)||null,templateId:template||{name:r.title,sections:templateSnapshot},
-  projectId:projectReference(s,r.projectId),assignedTo:who(s,r.assignedTo)};
+  projectId:projectReference(s,r.projectId),assignedTo:who(s,r.assignedTo)||pastAssignee(r)};
 }
 const schedule=(s,r)=>({...r,building:s.buildings.find(b=>b._id===r.buildingId)||null,projectId:projectReference(s,r.projectId),templateId:s.templates.find(t=>t._id===r.templateId)?(({_id,name,type,inspectionKind})=>({_id,name,type,inspectionKind}))(s.templates.find(t=>t._id===r.templateId)):null,assignedTo:who(s,r.assignedTo),inspectionId:r.inspectionId||null});
 const londonDay=value=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
@@ -105,7 +107,7 @@ function catalogTemplate(t){
  return {...metadata,sectionCount:sections?.length||0,checkCount:isFcuInspection(reportConfig)?fcuCheckCount(sections||[]):isAhuChecklist(reportConfig)?checklistProgress(sections||[]).total:null,tmvRowCount:tmv?.rows?.length||0,...(tmv?{tmv:{name:tmv.name,sheet:tmv.sheet}}:{})};
 }
 // No full template snapshots, photos, signatures or TMV cell data in the register.
-const overviewFields=['_id','id','projectId','buildingId','assetId','templateId','title','inspectionKind','assignedTo','createdBy','createdAt','updatedAt','inspectionDate','effectiveInspectionDate','status','state','score','provisional','answeredCompliance','totalCompliance','scoredSections','notes','version','offlinePending'];
+const overviewFields=['_id','id','projectId','buildingId','assetId','templateId','title','inspectionKind','assignedTo','assigneeSnapshot','createdBy','createdAt','updatedAt','inspectionDate','effectiveInspectionDate','status','state','score','provisional','answeredCompliance','totalCompliance','scoredSections','notes','version','offlinePending'];
 const actionKey=/^action:\d+:(finding|priority|responsible|target|closeout|verified|review|sourceId)$/;
 const dateKeys=['meta:date','meta:assessmentDate','ahu-ppm-date','fcu-date'];
 const summaryProjection={position:1,...Object.fromEntries(overviewFields.map(k=>['value.'+k,1])),
@@ -121,7 +123,7 @@ function overviewRecords(s){
   const answers=Object.fromEntries(Object.entries(r.answers||{}).filter(([k])=>actionKey.test(k)||dateKeys.includes(k)));
   const summary=Object.fromEntries(overviewFields.filter(k=>k in r).map(k=>[k,r[k]]));
   const t=templates.get(r.templateId),b=buildings.get(r.buildingId),a=assets.get(r.assetId),p=projects.get(r.projectId);
-  return {...summary,isTmv:Boolean(r.isTmv||r.tmvSnapshot),supportsAhuCustomReport:typeof r.supportsAhuCustomReport==='boolean'?r.supportsAhuCustomReport:isAhuPpm(r.templateReportSnapshot),answers,building:b?{name:b.name}:null,asset:a?{tag:a.tag}:null,templateId:t?{_id:t._id,id:t.id,name:t.name,inspectionKind:t.inspectionKind,type:t.type}:{name:r.title},projectId:p?{_id:p._id,name:p.name}:null,assignedTo:members.get(r.assignedTo)||null};
+  return {...summary,isTmv:Boolean(r.isTmv||r.tmvSnapshot),supportsAhuCustomReport:typeof r.supportsAhuCustomReport==='boolean'?r.supportsAhuCustomReport:isAhuPpm(r.templateReportSnapshot),answers,building:b?{name:b.name}:null,asset:a?{tag:a.tag}:null,templateId:t?{_id:t._id,id:t.id,name:t.name,inspectionKind:t.inspectionKind,type:t.type}:{name:r.title},projectId:p?{_id:p._id,name:p.name}:null,assignedTo:members.get(r.assignedTo)||pastAssignee(r)};
  });
 }
 function correctiveActions(s){return s.inspections.flatMap(r=>reportTrackerNumbers(r.answers).map(n=>{const a=r.answers,k=`action:${n}:`;return {id:`${r._id}-action-${n}`,inspectionId:r._id,workspaceId:'jag',projectId:r.projectId,buildingId:r.buildingId,title:a[k+'finding']||'Corrective action',finding:a[k+'finding']||'',priority:a[k+'priority']||'Medium',assigned:a[k+'responsible']||'',due:a[k+'target']||'',status:a[k+'closeout']?'Closed':'Open',evidence:a[k+'verified']||'',source:'local'};}));}
@@ -177,7 +179,23 @@ const workspaceAPI={
  saveAsset:(w,p,b,d,k)=>mutate(s=>{requireBuilding(s,p,b);if(!String(d.tag||'').trim())throw Error('Asset reference is required.');if(k){const a=find(s.assets,k);if(a.projectId!==p||a.buildingId!==b)throw Error('Invalid asset.');}return wrap(k?patch(s.assets,k,{...d,projectId:p,buildingId:b}):add(s.assets,{...d,projectId:p,buildingId:b}));},scope('projects','buildings','assets')),
  projects:()=>read(s=>wrap(s.projects.map(p=>project(s,p))),scope('projects','buildings','members')),projectManagers:()=>read(s=>wrap(s.members.filter(m=>m.isActive&&['admin','manager'].includes(m.role)).map(m=>({...m.userId,role:m.role}))),scope('members')),
  createProject:(w,d)=>mutate(s=>wrap(project(s,add(s.projects,projectFields(s,d)))),scope('projects','buildings','members')),updateProject:(w,k,d)=>mutate(s=>wrap(project(s,patch(s.projects,k,projectFields(s,d,k)))),scope('projects','buildings','members')),
- members:()=>read(s=>wrap(s.members.filter(m=>!m.removedAt).map(m=>({...m,invitationStatus:m.invitationStatus||((s.authAccounts||[]).some(a=>a.userId===m.userId._id)?'activated':'not_invited')}))),scope('members')),inviteClientTeammate:(w,d)=>mutate(s=>{if(s.members.some(m=>m.userId.email===d.email))throw new Error('This email is already listed.');const uid=id();s.members.push({_id:id(),role:'client_member',teamOwnerId:person.id,isActive:true,userId:{_id:uid,id:uid,name:d.name,email:d.email,isActive:true,accountType:'client'}});return {name:d.name,email:d.email};}),updateClientTeammate:(w,k,active)=>mutate(s=>{const m=s.members.find(m=>m.userId._id===k);if(!m)throw new Error('Member not found.');m.isActive=active;return wrap(m);}),deleteClientTeammate:(w,k)=>mutate(s=>{s.members=s.members.filter(m=>m.userId._id!==k);return wrap(null);}),
+ members:()=>read(s=>wrap(s.members.filter(m=>!m.removedAt).map(m=>({...m,invitationStatus:m.invitationStatus||((s.authAccounts||[]).some(a=>a.userId===m.userId._id)?'activated':'not_invited')}))),scope('members')),
+ inviteClientTeammate:(w,d)=>mutate(s=>{
+  prepareTeamEmail(s,d.email);
+  const uid=id();
+  s.members.push({_id:id(),role:'client_member',teamOwnerId:person.id,isActive:true,userId:{_id:uid,id:uid,name:d.name,email:d.email,isActive:true,accountType:'client'}});
+  return {name:d.name,email:d.email};
+ }),
+ updateClientTeammate:(w,k,active)=>mutate(s=>{
+  const m=s.members.find(m=>m.userId._id===k&&!m.removedAt);
+  if(!m)throw new Error('Member not found.');
+  m.isActive=active;
+  return wrap(m);
+ }),
+ deleteClientTeammate:(w,k)=>mutate(s=>{
+  removeTeamMember(s,s.members.find(m=>m.userId._id===k));
+  return wrap(null);
+ }),
  templateCatalog:()=>read(s=>wrap(s.templates.map(catalogTemplate)),scope('templates')),
  assignedTemplates:()=>read(s=>wrap(s.templates.map(clientTemplate)),scope('templates')),getTemplate:(w,k)=>read(s=>wrap(clientTemplate(find(s.templates,k))),{templates:one(k)}),updateTemplate:(w,k,d)=>mutate(s=>{const t=find(s.templates,k);if(!t.canEdit)throw Error('This template is read-only.');return wrap(patch(s.templates,k,d));},{templates:one(k)}),
  inspectionOverview:()=>read(s=>({data:overviewRecords(s),actions:correctiveActions(s)}),{...slimRelated,inspections:{aggregate:summaryProjection}}),

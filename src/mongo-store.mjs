@@ -3,6 +3,7 @@ import {mongoSettings} from './config.mjs';
 import {connectWithDnsFallback} from './mongo-dns.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {makeLocalSeed,migrateWorkspace} from './api/workspaceService.js';
+import {removedMemberChanges} from './team-members.mjs';
 
 export const collections=['projects','buildings','assets','templates','inspections','schedules','members'];
 const META='workspace_meta', KEY='jag';
@@ -77,6 +78,15 @@ export async function connectMongo({uri,dbName,env=process.env,logger=console,ex
      before.delete(row._id);
     }
     if(selected&&before.size&&!options.allowDelete)throw Error('Cannot delete from a filtered mutation.');
+    // Member operations load only membership and authentication records. Avoid
+    // pulling photos and inspection documents into memory just to detach a user.
+    if(name==='members')for(const {row} of before.values()){
+     for(const [collection,key,patch] of removedMemberChanges(row)){
+      if(scope[collection])continue;
+      const fields=Object.fromEntries(Object.entries(patch).map(([field,value])=>['value.'+field,value]));
+      await db.collection(collection).updateMany({['value.'+key]:row.userId._id},{$set:fields},{session});
+     }
+    }
     for(const key of before.keys())ops.push({deleteOne:{filter:{_id:key}}});
     if(ops.length)await db.collection(name).bulkWrite(ops,{session,ordered:true});
    }
