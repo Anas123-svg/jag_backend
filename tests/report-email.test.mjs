@@ -16,6 +16,29 @@ const pdf=Buffer.from('%PDF-1.3\n/Creator (JAG)\n%%EOF').toString('base64');
 const request=()=>({inspectionId:'r1',projectId:'p1',version:3,requestId:randomUUID(),pdf,recipients:[a,b],mode:'full'});
 const smtp={SMTP_HOST:'smtp.example.test',SMTP_USER:'office@example.test',SMTP_PASSWORD:'test'};
 
+test('consolidated mail verifies every version, project, completion, kind, date and saved recipient',async()=>{
+ const items=[...state.inspections,{...state.inspections[0],_id:'r2',version:2,inspectionDate:'2026-12-31'}];
+ const sent=[];
+ const submit=createReportEmailService({store:{read:async fn=>fn({...state,inspections:items})},sendReport:async m=>sent.push(m)});
+ const body={mode:'consolidated',kind:'AHU_PPM',projectId:'p1',recipients:[a,b],complete:true,pdf,requestId:randomUUID(),
+   start:'2026-12-01',end:'2026-12-31',inspections:items.map(({_id:id,version})=>({id,version}))};
+ for(const edit of [{start:'2026-12-32'},{end:'2026-12-30'},{recipients:['other@example.test']},{kind:'FCU_INSPECTION'},
+   {oneTimeClient:{name:'Other',email:'other@example.test'}},{inspections:[]},{inspections:[body.inspections[0],body.inspections[0]]}]){
+   await assert.rejects(submit(actor,{...body,...edit,requestId:randomUUID()}));
+ }
+ const original=items[1];
+ for(const change of [{version:3},{projectId:'p2'},{inspectionKind:'TMV_PPM'},{status:'draft'},{deletedAt:'now'},{inspectionDate:''}]){
+   items[1]={...original,...change};
+   await assert.rejects(submit(actor,{...body,requestId:randomUUID()}));
+ }
+ assert.equal(sent.length,0);
+ items[1]=original;
+ await submit(actor,body);
+ await submit(actor,body);
+ assert.deepEqual(sent.map(m=>m.to),[a,b]);
+ assert.match(sent[0].subject,/Consolidated AHU PPM report/);
+});
+
 test('report mail uses private envelopes, fixed headers, a binary attachment and one send per client',async()=>{
  const sent=[];
  const sendReport=createReportMailer(smtp,{transportFactory:async()=>({sendMail:async message=>{

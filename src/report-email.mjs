@@ -15,20 +15,60 @@ function attachment(encoded){
  return bytes;
 }
 
+function validDay(day){
+ if(typeof day!=='string'||!/^\d{4}-\d\d-\d\d$/.test(day))return false;
+ const date=new Date(day+'T00:00:00Z');
+ return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===day;
+}
+
+async function resolveConsolidation(store,{projectId,kind,start,end,complete,inspections,oneTimeClient}){
+ if(!['AHU_PPM','AHU_CHECKLIST','TMV_PPM','FCU_INSPECTION'].includes(kind)||
+    !validDay(start)||!validDay(end)||start>end||typeof complete!=='boolean'||oneTimeClient!==undefined||
+    !Array.isArray(inspections)||!inspections.length||
+    inspections.some(r=>typeof r?.id!=='string'||!r.id)||new Set(inspections.map(r=>r.id)).size!==inspections.length)
+   throw fault('Choose one inspection type, a valid period and unique project inspections.');
+ const fields=['_id','templateId','inspectionKind','projectId','deletedAt','version','status','effectiveInspectionDate',
+   'inspectionDate','answers.meta:date','answers.meta:assessmentDate','answers.ahu-ppm-date','answers.fcu-date'];
+ const scope={projects:{filter:{_id:projectId}},inspections:{
+   filter:{_id:{$in:inspections.map(r=>r.id)},'value.projectId':projectId},
+   projection:Object.fromEntries(fields.map(k=>['value.'+k,1])),
+ }};
+ return store.read(s=>{
+   const project=s.projects.find(p=>p._id===projectId);
+   if(!project)throw fault('Project no longer available.',404);
+   const byId=new Map(s.inspections.map(r=>[r._id,r]));
+   for(const {id,version} of inspections){
+     const record=byId.get(id);
+     if(!record||record.deletedAt||record.projectId!==projectId)throw fault('An inspection is not available for this project.',404);
+     const storedKind=record.inspectionKind||({'jag-ahu-ppm':'AHU_PPM','jag-ahu-checklist':'AHU_CHECKLIST',
+       'jag-fcu-inspection':'FCU_INSPECTION','jag-tmv-ppm':'TMV_PPM'})[record.templateId]||
+       (String(record.templateId).startsWith('gosh-tmv-')?'TMV_PPM':'');
+     const a=record.answers||{};
+     const date=[record.effectiveInspectionDate,record.inspectionDate,a['meta:date'],a['meta:assessmentDate'],a['ahu-ppm-date'],a['fcu-date']]
+       .map(v=>String(v||'').slice(0,10)).find(validDay);
+     if((record.version??null)!==version||storedKind!==kind||!['completed','approved','submitted'].includes(record.status)||
+        !date||date<start||date>end)
+       throw fault('The inspections no longer match this report. Generate it again before sending.',409);
+   }
+   return {project};
+ },scope);
+}
+
 // Every selected address must still belong to this project, even with a typed recipient.
-async function resolveReport(store,{inspectionId,projectId,version,recipients,oneTimeClient}){
+async function resolveReport(store,body){
+ const {inspectionId,projectId,version,recipients,oneTimeClient,mode}=body;
  const manual=oneTimeClient!==undefined;
- if(typeof inspectionId!=='string'||!inspectionId||typeof projectId!=='string'||!projectId||
+ if((mode!=='consolidated'&&(typeof inspectionId!=='string'||!inspectionId))||typeof projectId!=='string'||!projectId||
     !Array.isArray(recipients)||!recipients.every(isMailbox)||(!manual&&!recipients.length))
    throw fault('Select a project client or enter a name and email.');
  const scope={inspections:{filter:{_id:inspectionId}},projects:{filter:{_id:projectId}}};
- const {record,project}=await store.read(s=>({
+ const {record,project}=mode==='consolidated'?await resolveConsolidation(store,body):await store.read(s=>({
    record:s.inspections.find(r=>r._id===inspectionId),
    project:s.projects.find(p=>p._id===projectId),
  }),scope);
- if(!record||!project||record.projectId!==projectId||record.deletedAt)
+ if(mode!=='consolidated'&&(!record||!project||record.projectId!==projectId||record.deletedAt))
    throw fault('The report is no longer available for this project.',404);
- if((record.version??null)!==version)throw fault('The inspection has changed. Reopen the report before sending.',409);
+ if(record&&(record.version??null)!==version)throw fault('The inspection has changed. Reopen the report before sending.',409);
  const contacts=new Map((project.clients||[]).filter(c=>isMailbox(c.email)).map(c=>[c.email.toLowerCase(),c]));
  const selected=new Set(recipients.map(email=>email.toLowerCase()));
  const clients=[...selected].map(email=>contacts.get(email));
@@ -53,7 +93,7 @@ export function createReportEmailService({store,sendReport,logger=console}){
   if(!actor?.id)throw fault('Sign in to email a report.',401);
   if(!['admin','manager','inspector'].includes(actor.role))throw fault('You do not have permission to send reports.',403);
   if(!sendReport)throw fault('Report email is not configured. Contact your administrator.',424);
-  if(!/^[0-9a-f-]{36}$/i.test(body?.requestId)||!['full','selected'].includes(body.mode))
+  if(!/^[0-9a-f-]{36}$/i.test(body?.requestId)||!['full','selected','consolidated'].includes(body.mode))
     throw fault('Choose the PDF to send.');
   const key=actor.id+':'+body.requestId;
   const fingerprint=createHash('sha256').update(JSON.stringify(body)).digest('hex');
@@ -65,12 +105,13 @@ export function createReportEmailService({store,sendReport,logger=console}){
   }
   const {record,project,clients}=await resolveReport(store,body);
   const content=attachment(body.pdf);
-  const kind=kinds[record.inspectionKind]||'Inspection';
-  const date=/^\d{4}-\d\d-\d\d/.exec(record.inspectionDate||'')?.[0];
+  const consolidated=body.mode==='consolidated';
+  const kind=consolidated?'Consolidated '+kinds[body.kind]:kinds[record.inspectionKind]||'Inspection';
+  const date=consolidated?body.start+' to '+body.end:/^\d{4}-\d\d-\d\d/.exec(record.inspectionDate||'')?.[0];
   const selected=body.mode==='selected';
   const title=[kind+' report',clean(project.name),date].filter(Boolean).join(' · ');
-  const status=clean(record.status).replaceAll('_',' ');
-  const filename=[kind,date,selected?'Selected sections':'Full report'].filter(Boolean).join(' - ')+'.pdf';
+  const status=clean(record?.status).replaceAll('_',' ');
+  const filename=[kind,date,selected?'Selected sections':consolidated&&!body.complete?'Summary':'Full report'].filter(Boolean).join(' - ')+'.pdf';
   const deliver=async()=>{
    const accepted=[],failed=[];
    // Separate envelopes keep the other project contacts private.
@@ -82,7 +123,9 @@ export function createReportEmailService({store,sendReport,logger=console}){
       await sendReport({
        to:email,subject:title+(selected?' (selected sections)':''),
        text:[`Hello ${clean(name)},`,'',`Please find attached the ${kind} report for ${clean(project.name)}.`,
-         ...(date?['Inspection date: '+date]:[]),...(status?['Status: '+status]:[]),
+         ...(consolidated?['Reporting period: '+date,'Completed inspections: '+body.inspections.length,
+            body.complete?'The PDF includes the original inspection reports.':'The PDF contains the consolidated summary.']:
+            date?['Inspection date: '+date]:[]),...(status?['Status: '+status]:[]),
          ...(selected?['This PDF contains selected sections only.']:[]),'','JAG Mechanical Building Services Ltd'].join('\n'),
        attachments:[{filename,content,contentType:'application/pdf'}],
        disableFileAccess:true,disableUrlAccess:true,
